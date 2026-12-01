@@ -59,6 +59,35 @@ button.primary { background: var(--brass); color: var(--ink); border-color: var(
 }
 .letter h2 { margin: 0 0 8px; font-weight: 500; font-size: 28px; }
 .letter .kicker { color: #8a5a28; letter-spacing: 0.14em; font-size: 13px; font-family: var(--sans); }
+.letter.intake { margin-top: 22px; }
+.letter.intake p { margin: 0 0 14px; font-family: var(--sans); font-size: 14px; line-height: 1.6; }
+.letter textarea {
+  width: 100%; min-height: 140px; resize: vertical;
+  font-family: var(--sans); font-size: 15px; line-height: 1.6;
+  color: var(--ink); background: #fffdf8; border: 1px solid #d9cbb6; padding: 12px;
+}
+.letter .row { display: flex; gap: 12px; align-items: center; margin-top: 12px; }
+.letter .live-error { color: var(--stamp); font-family: var(--sans); font-size: 13px; }
+.reply {
+  width: min(920px, 100%);
+  margin: 0 auto 18px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  background: rgba(244, 239, 228, 0.06);
+}
+.reply .kicker { color: var(--brass); letter-spacing: 0.12em; font-size: 12px; }
+.reply p { margin: 8px 0 12px; }
+.reply input {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid #d9cbb6;
+  font: inherit;
+}
+.reply .row { display: flex; gap: 12px; align-items: center; }
+.reply .live-error { color: #e7b2ab; font-size: 13px; }
 
 #board {
   display: grid;
@@ -78,6 +107,9 @@ button.primary { background: var(--brass); color: var(--ink); border-color: var(
 .queue { margin-top: 28px; color: #9aab9f; font-size: 12px; line-height: 1.7; }
 .queue strong { display: block; color: var(--brass); font-weight: 500; margin-bottom: 6px; letter-spacing: 0.12em; }
 .queue .who { color: var(--foam); }
+.queue .dispute { color: #e7b2ab; margin-top: 6px; }
+.lane .edge { display: inline-block; margin-top: 6px; margin-right: 6px; padding: 2px 8px; font-size: 11px; letter-spacing: 0.08em; color: #d5c7a2; border: 1px solid rgba(213, 199, 162, 0.35); border-radius: 999px; }
+.lane .edge.hot { color: #e7b2ab; border-color: rgba(231, 178, 171, 0.45); }
 
 .beat { margin: 0 auto 22px; width: min(920px, 100%); }
 .beat-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }

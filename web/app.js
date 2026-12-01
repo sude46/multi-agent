@@ -30,18 +30,33 @@ function renderActions() {
   $("start")?.addEventListener("click", startRun);
   $("step")?.addEventListener("click", () => stepOnce());
   $("play")?.addEventListener("click", togglePlay);
-  $("reset")?.addEventListener("click", () => { playing = false; state = null; selected = null; $("board").hidden = true; renderLetter(); renderActions(); $("runmeta").textContent = "港记还没有开场"; });
+  $("reset")?.addEventListener("click", () => { playing = false; state = null; selected = null; $("board").hidden = true; renderLetter(); renderActions(); $("runmeta").textContent = "还没有开场"; });
 }
 
 function renderLetter() {
   const scenario = meta.scenario;
+  const model = meta.model || { configured: false };
+  const note = model.configured
+    ? `已接 ${model.model}。模型只选下一拍；没设 HELIX_CODER_COMMAND 时，选 code.delegate 会得到明确错误。`
+    : "还没配置模型。在运行调度台的环境里设置 HELIX_MODEL_BASE_URL、HELIX_MODEL_API_KEY、HELIX_MODEL_NAME 后再开一场。港记不需要这些。";
   $("letter").hidden = Boolean(state);
   $("letter").innerHTML = `
     <article class="letter">
       <div class="kicker">${esc(scenario.name)} · ${esc(scenario.tagline)}</div>
       <h2>北港渔协的委托</h2>
       ${esc(scenario.brief)}
+    </article>
+    <article class="letter intake">
+      <div class="kicker">新委托</div>
+      <h2>换一段还没录过的需求</h2>
+      <p>${esc(note)}</p>
+      <textarea id="brief" placeholder="只贴委托。不可逆的口径先不要自己定。" ${model.configured ? "" : "disabled"}></textarea>
+      <div class="row">
+        <button class="primary" id="start-live" ${model.configured ? "" : "disabled"}>交给五个角色</button>
+        <span class="live-error" id="live-error"></span>
+      </div>
     </article>`;
+  $("start-live")?.addEventListener("click", startLive);
 }
 
 async function startRun() {
@@ -49,6 +64,28 @@ async function startRun() {
   renderActions();
   state = await (await fetch("/api/runs", { method: "POST" })).json();
   busy = false;
+  $("letter").hidden = true;
+  $("board").hidden = false;
+  render();
+}
+
+async function startLive() {
+  const brief = $("brief")?.value.trim();
+  if (!brief || busy) return;
+  busy = true;
+  const response = await fetch("/api/runs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ brief }),
+  });
+  const payload = await response.json();
+  busy = false;
+  if (!response.ok) {
+    const error = $("live-error");
+    if (error) error.textContent = payload.detail || "开不了场";
+    return;
+  }
+  state = payload;
   $("letter").hidden = true;
   $("board").hidden = false;
   render();
@@ -71,11 +108,55 @@ async function togglePlay() {
   playing = true;
   renderActions();
   while (playing) {
+    if ((state.pending || []).length) break;
     const next = await stepOnce();
     if (!next || !next.stepped) break;
     await new Promise((resolve) => setTimeout(resolve, 240));
   }
   playing = false;
+  render();
+}
+
+function renderPending() {
+  return (state.pending || []).map((item) => `
+    <form class="reply" data-qid="${esc(item.question_id)}">
+      <div class="kicker">待答复 · ${esc(item.question_id)}</div>
+      <p>${esc(item.prompt || item.intent)}</p>
+      <input name="label" placeholder="一句话口径" />
+      <input name="rationale" placeholder="为什么这样定" />
+      <div class="row">
+        <button class="primary" type="submit">答复</button>
+        <span class="live-error"></span>
+      </div>
+    </form>`).join("");
+}
+
+async function sendReply(form) {
+  const label = form.label.value.trim();
+  const rationale = form.rationale.value.trim();
+  const error = form.querySelector(".live-error");
+  if (!label || !rationale) {
+    if (error) error.textContent = "口径和理由都要写";
+    return;
+  }
+  busy = true;
+  const response = await fetch(`/api/runs/${state.id}/reply`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      question_id: form.dataset.qid,
+      choice: label,
+      label,
+      rationale,
+    }),
+  });
+  const payload = await response.json();
+  busy = false;
+  if (!response.ok) {
+    if (error) error.textContent = payload.detail || "答复没有收下";
+    return;
+  }
+  state = payload;
   render();
 }
 
@@ -98,15 +179,17 @@ function renderSpine() {
     const lines = waiting.map((item) => `${esc(state.labels[item.kind] || item.kind)} ${esc(item.intent)}`).join("<br>");
     return `<div class="who">${esc(who(id))} · ${waiting.length}</div>${lines}`;
   }).join("<br>");
+  const arb = (state.queue || []).map((item) => `<div class="dispute">待仲裁 ${esc(item.dispute_id)} · ${esc(item.summary)}</div>`).join("");
   $("spine").innerHTML = state.stages.map((item) => {
     const cls = item.id === state.stage ? "on" : seen.has(item.id) ? "seen" : "";
     return `<div class="stage ${cls}"><i></i><span>${esc(item.label)}</span></div>`;
-  }).join("") + `<div class="queue"><strong>待处理</strong>${queue}</div>`;
+  }).join("") + `<div class="queue"><strong>待处理</strong>${queue}${arb}</div>`;
 }
 
 function renderTranscript() {
   const bits = [];
   if (state.reason) bits.push(`<div class="banner">${esc(state.reason)}</div>`);
+  if ((state.pending || []).length) bits.push(renderPending());
   for (const beat of state.beats || []) {
     const lanes = Object.fromEntries(beat.lanes.map((lane) => [lane.agent, lane]));
     const together = lanes.verifier && lanes.implementer
@@ -116,15 +199,21 @@ function renderTranscript() {
       const lane = lanes[id];
       if (!lane) return "";
       const active = lane.action !== "idle";
+      const title = lane.action === "idle" ? "空转" : lane.action === "refused" ? "拒绝" : lane.action;
       const cls = [active ? "act" : "idle", together && active && (id === "verifier" || id === "implementer") ? "together" : "", lane.focus === selected ? "selected" : ""].filter(Boolean).join(" ");
       return `<article class="lane ${cls}" data-id="${esc(lane.focus || "")}">
         <span class="who">${esc(who(id))}</span>
-        <strong>第 ${beat.beat} 拍 · ${esc(active ? lane.action : "空转")}</strong>
+        <strong>第 ${beat.beat} 拍 · ${esc(title)}</strong>
         <p>${esc(lane.because || "")}</p>
+        ${lane.challenged_by ? `<span class="edge">复核来自 ${esc(who(lane.challenged_by))}</span>` : ""}
+        ${lane.dispute_id ? `<span class="edge hot">${esc(lane.dispute_id)}</span>` : ""}
       </article>`;
     }).join("");
+    const trigger = beat.trigger
+      ? ` · 由 ${esc(who(beat.trigger.agent))} 的${esc(state.labels[beat.trigger.kind] || beat.trigger.kind)}触发`
+      : "";
     bits.push(`<section class="beat">
-      <div class="beat-head"><h2>第 ${beat.beat} 拍</h2><span>${conductor ? esc(who("conductor")) + " · " + esc(conductor.action === "idle" ? conductor.because : conductor.action) : ""}</span></div>
+      <div class="beat-head"><h2>第 ${beat.beat} 拍</h2><span>${conductor ? esc(who("conductor")) + " · " + esc(conductor.action === "idle" ? conductor.because : conductor.action) : ""}${trigger}</span></div>
       <div class="lanes">${cards}</div>
     </section>`);
   }
@@ -134,6 +223,12 @@ function renderTranscript() {
   $("transcript").innerHTML = bits.join("") || "<p>还没有节拍。</p>";
   document.querySelectorAll(".lane").forEach((node) => {
     node.addEventListener("click", () => { if (node.dataset.id) { selected = node.dataset.id; render(); } });
+  });
+  document.querySelectorAll(".reply:not(.arb)").forEach((form) => {
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      sendReply(form);
+    });
   });
 }
 
@@ -151,14 +246,72 @@ function renderInspector() {
     ["pack", "本回合"],
     ["arts", "卷宗"],
     ["roles", "角色"],
+    ["arb", "仲裁"],
   ];
   const item = currentItem();
+  const body = tab === "pack" ? renderPack(item) : tab === "arts" ? renderArts() : tab === "arb" ? renderArbitration() : renderRoles();
   $("inspector").innerHTML = `
     <div class="tabs">${tabs.map(([id, label]) => `<button class="${tab === id ? "on" : ""}" data-tab="${id}">${label}</button>`).join("")}</div>
-    <div class="panel">${tab === "pack" ? renderPack(item) : tab === "arts" ? renderArts() : renderRoles()}</div>`;
+    <div class="panel">${body}</div>`;
   document.querySelectorAll("[data-tab]").forEach((node) => {
     node.addEventListener("click", () => { tab = node.dataset.tab; renderInspector(); });
   });
+  bindArbitration();
+}
+
+function renderArbitration() {
+  const open = (state.disputes || []).filter((item) => item.status === "open");
+  if (!open.length) return "<p>没有待裁决的冲突。同一组失败重复出现时会自动转到这里。</p>";
+  return open.map((item) => `
+    <form class="reply arb" data-dispute="${esc(item.id)}">
+      <div class="kicker">待仲裁 · ${esc(item.id)}</div>
+      <p>${esc(item.summary)}</p>
+      <p class="meta">${esc((item.parties || []).map(who).join(" / "))} · 已裁决 ${item.attempts || 0} 次</p>
+      <input name="label" placeholder="一句话口径" />
+      <input name="rationale" placeholder="为什么这样定" />
+      <div class="row">
+        <button class="primary" type="submit">裁决</button>
+        <span class="live-error"></span>
+      </div>
+    </form>`).join("");
+}
+
+function bindArbitration() {
+  document.querySelectorAll("form.arb").forEach((form) => {
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      sendArbitrate(form);
+    });
+  });
+}
+
+async function sendArbitrate(form) {
+  const label = form.label.value.trim();
+  const rationale = form.rationale.value.trim();
+  const error = form.querySelector(".live-error");
+  if (!label || !rationale) {
+    if (error) error.textContent = "口径和理由都要写";
+    return;
+  }
+  busy = true;
+  const response = await fetch(`/api/runs/${state.id}/arbitrate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      dispute_id: form.dataset.dispute,
+      choice: label,
+      label,
+      rationale,
+    }),
+  });
+  const payload = await response.json();
+  busy = false;
+  if (!response.ok) {
+    if (error) error.textContent = payload.detail || "裁决没有收下";
+    return;
+  }
+  state = payload;
+  render();
 }
 
 function renderPack(item) {

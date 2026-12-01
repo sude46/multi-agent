@@ -6,6 +6,7 @@ import pytest
 
 from helix.engine import Engine
 from helix.protocol import ProtocolError
+from helix.scheduler import dispatch
 
 
 def _send(engine, frm, to, kind="task", payload=None, caused_by="seed", intent="probe"):
@@ -111,3 +112,23 @@ def test_routing_and_conflict_owners_come_from_declarations(tmp_path):
     assert "analyst" not in participants.tool_holders("code.write")
     assert {"verifier", "implementer"} <= set(participants.consumers_of("spec"))
     assert "implementer" in participants.producers_of("code")
+
+
+def test_pausing_any_participant_leaves_a_paused_lane(tmp_path):
+    engine = Engine.start("harbor", workdir=tmp_path)
+    assert "analyst" in dispatch(engine)
+    engine.pause("analyst")
+    assert "analyst" in dispatch(engine)
+    state = engine.beat()
+    lane = next(
+        lane
+        for beat in state["beats"]
+        for lane in beat["lanes"]
+        if lane["agent"] == "analyst"
+    )
+    assert lane["action"] == "idle"
+    assert "已暂停" in lane["because"]
+    engine.pause("analyst", False)
+    assert "analyst" in dispatch(engine)
+    with pytest.raises(KeyError):
+        engine.pause("ghost")

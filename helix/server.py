@@ -103,6 +103,19 @@ def reply_run(run_id: str, body: dict = Body()) -> dict:
     return engine.public_state()
 
 
+@app.post("/api/runs/{run_id}/pause")
+def pause_run(run_id: str, body: dict = Body()) -> dict:
+    engine = RUNS.get(run_id)
+    if engine is None:
+        raise HTTPException(status_code=404, detail="没有这场运行")
+    agent_id = str(body.get("agent_id") or "")
+    try:
+        engine.pause(agent_id, bool(body.get("paused", True)))
+    except KeyError as exc:
+        raise HTTPException(status_code=400, detail=f"没有这个参与者：{agent_id}") from exc
+    return engine.public_state()
+
+
 @app.post("/api/runs/{run_id}/arbitrate")
 def arbitrate_run(run_id: str, body: dict = Body()) -> dict:
     engine = RUNS.get(run_id)

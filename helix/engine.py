@@ -230,6 +230,15 @@ class Engine:
             else:
                 self.paused_agents.discard(agent_id)
 
+    def pause(self, agent_id: str, paused: bool = True) -> None:
+        """暂停任意在场参与者；调度台与接口都走这里。"""
+        if agent_id not in self.harness.agents:
+            raise KeyError(agent_id)
+        if paused:
+            self.paused_agents.add(agent_id)
+        else:
+            self.paused_agents.discard(agent_id)
+
     def beat(self) -> dict:
         if self.status in ("accepted", "failed"):
             return {**self.public_state(), "stepped": False}
@@ -308,6 +317,7 @@ class Engine:
             "inboxes": self.mailbox.snapshot(),
             "beats": self.beats,
             "conductor_paused": self.conductor_paused,
+            "paused_agents": sorted(self.paused_agents),
             "timeline": self.timeline,
             "decisions": self.decisions,
             "requirements": self.requirements,

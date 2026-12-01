@@ -260,6 +260,7 @@ function renderInspector() {
     node.addEventListener("click", () => { tab = node.dataset.tab; renderInspector(); });
   });
   bindArbitration();
+  bindRolePause();
 }
 
 function renderArbitration() {
@@ -286,6 +287,28 @@ function bindArbitration() {
       sendArbitrate(form);
     });
   });
+}
+
+function bindRolePause() {
+  document.querySelectorAll("[data-pause]").forEach((node) => {
+    node.addEventListener("click", () => togglePause(node.dataset.pause));
+  });
+}
+
+async function togglePause(agentId) {
+  if (!state || busy) return;
+  const paused = !(state.paused_agents || []).includes(agentId);
+  busy = true;
+  const response = await fetch(`/api/runs/${state.id}/pause`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ agent_id: agentId, paused }),
+  });
+  const payload = await response.json();
+  busy = false;
+  if (!response.ok) return;
+  state = payload;
+  render();
 }
 
 async function sendArbitrate(form) {
@@ -382,10 +405,12 @@ function renderRoles() {
     const tools = full.tools || [];
     const skills = full.skills || [];
     const knowledge = full.knowledge || [];
+    const paused = (state.paused_agents || []).includes(agent.id);
     return `<article class="agent-card">
       <h3>${esc(agent.name || full.name || agent.id)}</h3>
       <p>${esc(agent.voice || full.voice || "")}</p>
       <p class="meta">第 ${agent.order} 位 · ${esc(agent.decider)}${agent.pause_target ? " · 可暂停" : ""} · 额度 ${agent.budget} · 单次读取 ${agent.fetch_cap}</p>
+      <div class="row"><button class="pause ${paused ? "on" : ""}" data-pause="${esc(agent.id)}">${paused ? "继续" : "暂停"}</button><span class="meta">${paused ? "已暂停" : ""}</span></div>
       ${tools.map((tool) => `<div class="tool">${esc(tool.name)}${tool.path_prefix ? " · " + esc(tool.path_prefix) : ""}</div>`).join("")}
       ${full.agent_md ? `<details><summary>AGENT.md</summary><pre>${esc(full.agent_md)}</pre></details>` : ""}
       ${skills.map((skill) => `<details><summary>技能 ${esc(skill.id)}</summary><pre>${esc(skill.body)}</pre></details>`).join("")}

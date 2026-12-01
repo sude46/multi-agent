@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 
 from helix.engine import Engine
@@ -88,6 +89,36 @@ def run_graph(scenario: str) -> int:
     return 0 if state["status"] == "accepted" else 1
 
 
+def list_runs(limit: int = 20) -> int:
+    """列出工作目录里已落盘的运行。每拍都会写一次 run.json。"""
+    entries = []
+    for path in (ROOT / "workspace").glob("*/run.json"):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        state = payload.get("state") or {}
+        scenario = state.get("scenario") or {}
+        entries.append(
+            (
+                payload.get("saved_at") or "",
+                path.parent.name,
+                scenario.get("name") or scenario.get("id") or "",
+                state.get("status") or "",
+                len(state.get("beats") or []),
+                state.get("stage") or "",
+            )
+        )
+    if not entries:
+        print("还没有落盘的运行")
+        return 0
+    entries.sort(reverse=True)
+    print(f"{'运行':<18}{'场景':<8}{'状态':<10}{'拍数':>4}  {'阶段':<8}保存时间")
+    for saved, run_id, name, status, beats, stage in entries[:limit]:
+        print(f"{run_id:<18}{name:<8}{status:<10}{beats:>4}  {stage:<8}{saved}")
+    return 0
+
+
 def serve(port: int) -> None:
     import uvicorn
 
@@ -119,11 +150,14 @@ def main() -> None:
     serve_parser = sub.add_parser("serve", help="打开调度台")
     serve_parser.add_argument("--port", type=int, default=8765)
     sub.add_parser("doctor", help="检查模型连通性")
+    sub.add_parser("runs", help="列出已落盘的运行")
     args = parser.parse_args()
     if args.command == "run":
         raise SystemExit(run_once(args.scenario))
     if args.command == "graph":
         raise SystemExit(run_graph(args.scenario))
+    if args.command == "runs":
+        raise SystemExit(list_runs())
     if args.command == "doctor":
         raise SystemExit(doctor())
     serve(args.port)

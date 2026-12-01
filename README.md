@@ -130,11 +130,14 @@ py -3 -m helix run
 py -3 -m helix run --scenario tab
 py -3 -m helix run --scenario streak
 py -3 -m helix graph --scenario harbor
+py -3 -m helix runs
 py -3 -m helix serve
 py -3 -m helix doctor
 ```
 
 调度台在 <http://127.0.0.1:8765>。先看委托书，再「开始运行」。主画面里每个参战角色一条泳道，同一拍的动作带同一个节拍号。左侧「待处理」按人分开。逐步是往前一拍，也可以一次跑完。验收之后，卷宗里能看到内核的两稿：初稿少一次库容释放，修订稿补上。界面上的阶段是从卷宗推出来的，不负责叫醒下一个角色。
+
+运行状态会落在工作目录的 `run.json`：开场先写一份 ready，之后每拍覆盖一次，所以进程退出也能看到这场停在哪。`py -3 -m helix runs` 列出已落盘的运行。这是审计快照，还不能从快照续跑；续跑要先把引擎状态做成可恢复的。
 
 接真实模型时，设置 `HELIX_MODEL_BASE_URL`（带 `/v1`）、`HELIX_MODEL_API_KEY`、`HELIX_MODEL_NAME`，再运行 `py -3 -m helix doctor` 自检；要让它真写代码，还要配 `HELIX_CODER_COMMAND`。三场录制场景不需要这些。也可以复制 `.env.example` 为 `.env` 填三行，`.env` 已被 `.gitignore` 忽略。
 

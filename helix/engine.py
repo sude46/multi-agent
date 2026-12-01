@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import secrets
 import shlex
 import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 
 from helix import arbiter, policies
@@ -94,7 +96,9 @@ class Engine:
         (folder / "tests").mkdir(parents=True, exist_ok=True)
         if coder is None and scenario_obj.mode == "menu":
             coder = ScriptedCoder(scenario_obj.recorded)
-        return cls(scenario_obj, harness, folder, run_id if workdir is None else folder.name, coder)
+        engine = cls(scenario_obj, harness, folder, run_id if workdir is None else folder.name, coder)
+        engine.save()
+        return engine
 
     @classmethod
     def start_live(
@@ -121,6 +125,7 @@ class Engine:
             model = OpenAIClient.from_env()
         engine = cls(scenario_obj, harness, folder, run_id if workdir is None else folder.name, coder)
         engine.model = model
+        engine.save()
         return engine
 
     def next_id(self, prefix: str) -> str:
@@ -284,12 +289,14 @@ class Engine:
         self._project_stage()
         if self.status != "failed" and self.stage == "accept":
             self.status = "accepted"
-        return {
+        state = {
             **self.public_state(),
             "stepped": True,
             "handled_id": ctx["handled_id"],
             "beat": self.beat_no,
         }
+        self.save(state)
+        return state
 
     def beat(self) -> dict:
         if not self.begin_beat()["stepped"]:
@@ -314,6 +321,7 @@ class Engine:
                 self.status = "failed"
                 self.reason = "超过最大节拍"
                 state = {**self.public_state(), "stepped": False}
+                self.save(state)
         return state
 
     def _project_stage(self) -> None:
@@ -322,6 +330,17 @@ class Engine:
             self.stage = stage
             if stage != "pending":
                 self.stage_log.append(stage)
+
+    def save(self, state: dict | None = None) -> None:
+        """把这一场的公开状态落到工作目录；进程退出后还能从 run.json 查。"""
+        target = self.workdir / "run.json"
+        payload = {
+            "saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "state": state if state is not None else self.public_state(),
+        }
+        tmp = target.with_name("run.json.tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(target)
 
     def public_state(self) -> dict:
         return {

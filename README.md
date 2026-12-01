@@ -110,8 +110,11 @@ py -3 -m helix run
 py -3 -m helix run --scenario tab
 py -3 -m helix run --scenario streak
 py -3 -m helix serve
+py -3 -m helix doctor
 ```
 
-调度台在 <http://127.0.0.1:8765>。先看委托书，再「开始运行」。主画面是四条泳道，同一拍的动作带同一个节拍号。左侧「待处理」按人分开。逐步是往前一拍，也可以一次跑完。验收之后，卷宗里能看到内核的两稿：初稿少一次库容释放，修订稿补上。界面上的阶段是从卷宗推出来的，不负责叫醒下一个角色。
+调度台在 <http://127.0.0.1:8765>。先看委托书，再「开始运行」。主画面里每个参战角色一条泳道，同一拍的动作带同一个节拍号。左侧「待处理」按人分开。逐步是往前一拍，也可以一次跑完。验收之后，卷宗里能看到内核的两稿：初稿少一次库容释放，修订稿补上。界面上的阶段是从卷宗推出来的，不负责叫醒下一个角色。
+
+接真实模型时，设置 `HELIX_MODEL_BASE_URL`（带 `/v1`）、`HELIX_MODEL_API_KEY`、`HELIX_MODEL_NAME`，再运行 `py -3 -m helix doctor` 自检；要让它真写代码，还要配 `HELIX_CODER_COMMAND`。三场录制场景不需要这些。
 
 把 `agents/implementer/skills/draft.md` 里的 `release_on_settle` 改成 `true` 并给这个技能加上 `knowledge.search` 之前，修复回合不会消失：初稿技能本身就不被允许去读那条知识。只改布尔值而不改名单，修复技能仍是唯一能读「成交释放」的实现技能；初稿会按新的开关生成代码。改完记得改回去，测试假定初稿不会释放。

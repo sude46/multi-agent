@@ -6,6 +6,7 @@ import argparse
 import sys
 
 from helix.engine import Engine
+from helix.model_client import MISSING, ModelConfig, OpenAIClient, probe
 from helix.protocol import KIND_LABELS
 from helix.scenario import ROOT
 
@@ -50,6 +51,20 @@ def serve(port: int) -> None:
     uvicorn.run("helix.server:app", host="127.0.0.1", port=port, reload=False)
 
 
+def doctor() -> int:
+    config = ModelConfig.from_env()
+    if config is None:
+        print(MISSING)
+        return 2
+    result = probe(OpenAIClient(config))
+    if not result["ok"]:
+        print(f"模型连不上：{result['error']}")
+        return 1
+    print(f"模型可用：{config.model} @ {config.base_url}")
+    print(f"回复：{result['reply']}")
+    return 0
+
+
 def main() -> None:
     _configure_stdout()
     parser = argparse.ArgumentParser(description="弦枢 Helix")
@@ -58,9 +73,12 @@ def main() -> None:
     run_parser.add_argument("--scenario", default="harbor", help="harbor 或 tab")
     serve_parser = sub.add_parser("serve", help="打开调度台")
     serve_parser.add_argument("--port", type=int, default=8765)
+    sub.add_parser("doctor", help="检查模型连通性")
     args = parser.parse_args()
     if args.command == "run":
         raise SystemExit(run_once(args.scenario))
+    if args.command == "doctor":
+        raise SystemExit(doctor())
     serve(args.port)
 
 

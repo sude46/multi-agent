@@ -111,3 +111,13 @@ class ScriptedModel:
         if isinstance(item, str):
             return item
         return json.dumps(item, ensure_ascii=False)
+
+
+def probe(client, prompt: str = "只回复 OK") -> dict:
+    """用一句话检查模型是否真的能连上。"""
+    try:
+        reply = client.complete("你是连通性检查，只回复 OK。", prompt)
+    except ModelError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {"ok": True, "reply": str(reply).strip()[:40]}
+

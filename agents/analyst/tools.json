@@ -1,0 +1,11 @@
+{
+  "allow": [
+    {"name": "knowledge.search"},
+    {"name": "artifact.publish"},
+    {"name": "artifact.read"},
+    {"name": "artifact.patch"},
+    {"name": "decision.record"},
+    {"name": "stakeholder.ask"},
+    {"name": "context.pin"}
+  ]
+}

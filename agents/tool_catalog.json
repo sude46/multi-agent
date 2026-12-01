@@ -1,0 +1,75 @@
+{
+  "tools": [
+    {
+      "name": "artifact.publish",
+      "summary": "把工件写入公共卷宗。写入本身不占用读者的上下文额度，别的角色默认只能看见目录。",
+      "required": ["id", "kind", "title", "body"]
+    },
+    {
+      "name": "artifact.read",
+      "summary": "按切片读取卷宗。单次读取不得超过该角色的 fetch_cap，因此术语表这种大段档案不能整卷拖进回合。",
+      "required": ["id"],
+      "optional": ["slice"]
+    },
+    {
+      "name": "artifact.patch",
+      "summary": "只替换卷宗里点名的字段。需求分析师用它写入裁决，而不必把术语表重新读进上下文。",
+      "required": ["id", "fields"]
+    },
+    {
+      "name": "artifact.list",
+      "summary": "列出卷宗目录：编号、标题和切片名，不含正文。",
+      "required": []
+    },
+    {
+      "name": "decision.record",
+      "summary": "把一条裁决写入公共裁决录。裁决是上下文里的常驻部分，压缩时也不能丢掉。",
+      "required": ["id", "topic", "question_id", "choice", "label", "rationale"]
+    },
+    {
+      "name": "stakeholder.ask",
+      "summary": "向委托方询问不可逆口径。只有需求分析师持有这把钥匙，方案、开发和测试都不能调用。",
+      "required": ["question_ids"]
+    },
+    {
+      "name": "knowledge.search",
+      "summary": "只检索本角色自己的知识库。初稿技能即使角色拥有知识库，只要技能名单里没有它，这一回合也不能搜。",
+      "required": ["query"]
+    },
+    {
+      "name": "context.pin",
+      "summary": "把一句必须每回合都在场的纪律钉进上下文。",
+      "required": ["key", "text"]
+    },
+    {
+      "name": "code.write",
+      "summary": "把源码写进工作目录。路径前缀按角色收紧：开发只能写 src/，测试只能写 tests/。",
+      "required": ["path", "content"]
+    },
+    {
+      "name": "code.read",
+      "summary": "读取工作目录里的源码，同样受路径前缀和读取上限约束。",
+      "required": ["path"]
+    },
+    {
+      "name": "test.run",
+      "summary": "在工作目录里执行 pytest。只有测试工程师可以跑。失败摘录会随复核信回到开发。",
+      "required": ["path"]
+    },
+    {
+      "name": "stage.set",
+      "summary": "旧的阶段拨杆。调度技能已经不再持有它。界面阶段由卷宗推导，不用来叫醒角色。",
+      "required": ["name"]
+    },
+    {
+      "name": "gate.evaluate",
+      "summary": "门禁直接核对卷宗，不受某个角色的上下文额度限制。没确认的需求、缺少的映射、没写进 ADR 的裁决都会挡住实现。",
+      "required": []
+    },
+    {
+      "name": "run.stats",
+      "summary": "读取这场运行已经发生的请示次数、修复次数和裁决编号，供验收报告使用。",
+      "required": []
+    }
+  ]
+}

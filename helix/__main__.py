@@ -1,0 +1,67 @@
+"""弦枢命令行。"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from helix.engine import Engine
+from helix.protocol import KIND_LABELS
+from helix.scenario import ROOT
+
+
+def _configure_stdout() -> None:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+
+
+def run_once() -> int:
+    engine = Engine.start(workdir=ROOT / "workspace" / "cli-demo", clean=True)
+    state = engine.play()
+    names = {agent["id"]: agent["name"] for agent in state["agents"]}
+    for beat in state["beats"]:
+        parts = []
+        for lane in beat["lanes"]:
+            if lane["agent"] == "conductor" and lane["action"] == "idle":
+                continue
+            label = names.get(lane["agent"], lane["agent"])
+            parts.append(f"{label}:{lane['action']}")
+        print(f"第{beat['beat']}拍  " + "  ".join(parts))
+    print()
+    for item in state["timeline"]:
+        if item["type"] == "notice":
+            print(f"  · {item['message']['intent']}")
+            continue
+        message = item.get("message")
+        if item["type"] != "message" or not message:
+            continue
+        label = KIND_LABELS.get(message["kind"], message["kind"])
+        skill = item.get("skill") or "-"
+        print(f"{message['id']}  {message['from']} → {message['to']}  [{label}]  {message['intent']}  （{skill}）")
+    print(f"\n{state['status']}  阶段={state['stage']}  {state.get('reason', '')}")
+    return 0 if state["status"] == "accepted" else 1
+
+
+def serve(port: int) -> None:
+    import uvicorn
+
+    uvicorn.run("helix.server:app", host="127.0.0.1", port=port, reload=False)
+
+
+def main() -> None:
+    _configure_stdout()
+    parser = argparse.ArgumentParser(description="弦枢 Helix")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("run", help="把港记从委托跑到验收")
+    serve_parser = sub.add_parser("serve", help="打开调度台")
+    serve_parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    if args.command == "run":
+        raise SystemExit(run_once())
+    serve(args.port)
+
+
+if __name__ == "__main__":
+    main()

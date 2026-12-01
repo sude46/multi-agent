@@ -1,0 +1,46 @@
+{
+  "answers": {
+    "Q_tie": {
+      "decision_id": "D_tie",
+      "topic": "tie_break",
+      "choice": "price_desc_then_earlier",
+      "label": "价高者得，同价则先出价者得",
+      "rationale": "渔协确认公平就是价高者得。同价时，更早的出价是先作出的承诺，不能被后手挤掉。",
+      "confirms": {
+        "R8": "有效出价中价格更高者胜出。",
+        "R9": "价格相同则时间更早者胜出。"
+      }
+    },
+    "Q_split": {
+      "decision_id": "D_split",
+      "topic": "lot_split",
+      "choice": "atomic",
+      "label": "不拆批，整批只交给一名买方",
+      "rationale": "过磅和冷库都按批次走，拆开以后重量和责任对不上。",
+      "confirms": {
+        "R7": "恰好一名买方获得该批次全部重量。"
+      }
+    },
+    "Q_capacity": {
+      "decision_id": "D_capacity",
+      "topic": "capacity_timing",
+      "choice": "reserve_on_register",
+      "label": "登记预占，撤批释放，成交释放，流拍不释放",
+      "rationale": "船一靠港就把冰鲜放进冷库，所以登记时就占上。卖掉拉走才腾地方。没卖掉就继续占着。",
+      "confirms": {
+        "R2": "登记时按重量预占，超过容量则拒绝且不产生批次。",
+        "R5": "成交后按该批次重量释放库容，再次结算不得重复释放。"
+      }
+    },
+    "Q_revise": {
+      "decision_id": "D_revise",
+      "topic": "bid_revise",
+      "choice": "replace_previous",
+      "label": "新出价替换旧出价，时间改记为新出价",
+      "rationale": "一个买方在一个批次上只留一个有效意思表示。改口就以新的时间为准。",
+      "confirms": {
+        "R10": "同一买方只保留最后一笔出价及其时间。"
+      }
+    }
+  }
+}

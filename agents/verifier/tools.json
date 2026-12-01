@@ -1,0 +1,9 @@
+{
+  "allow": [
+    {"name": "artifact.read"},
+    {"name": "artifact.publish"},
+    {"name": "code.write", "path_prefix": "tests/"},
+    {"name": "test.run"},
+    {"name": "knowledge.search"}
+  ]
+}

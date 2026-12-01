@@ -1,0 +1,6 @@
+{
+  "allow": [
+    {"name": "artifact.publish"},
+    {"name": "context.pin"}
+  ]
+}

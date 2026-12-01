@@ -1,0 +1,8 @@
+{
+  "allow": [
+    {"name": "artifact.read"},
+    {"name": "artifact.publish"},
+    {"name": "knowledge.search"},
+    {"name": "gate.evaluate"}
+  ]
+}

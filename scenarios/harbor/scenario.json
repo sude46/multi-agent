@@ -1,0 +1,167 @@
+{
+  "id": "harbor",
+  "name": "港记",
+  "english": "Harbor Ledger",
+  "tagline": "渔获批次、冷库库容与窗口结算",
+  "capacity_kg": 1000,
+  "mission": "港记：把渔获批次从登记、冷库、窗口出价到可解释结算跑通。不可逆口径未裁决前，不得在方案或代码里擅自假设。",
+  "lesson": "初稿技能只落实委托书里已经写死的路径，成交释放要等裁决和修复技能读过知识库。测试把这个缺口退了回去。",
+  "requirements": [
+    {
+      "id": "R1",
+      "title": "登记批次",
+      "anchor": "船号、品种、重量和捕获时间",
+      "statement": "回港后登记渔获批次。",
+      "acceptance": "船号、品种、重量和捕获时间齐全且重量为正才接受，并返回批次号；否则拒绝且不占库容。",
+      "status": "confirmed",
+      "blocks": [],
+      "policy": ""
+    },
+    {
+      "id": "R2",
+      "title": "超容拒收",
+      "anchor": "超过容量就必须拒收",
+      "statement": "新批次使占用超过冷库容量时必须拒收。",
+      "acceptance": "拒收原因是超容，不产生批次，也不增加占用。判定时点仍待裁决。",
+      "status": "blocked",
+      "blocks": ["Q_capacity"],
+      "policy": ""
+    },
+    {
+      "id": "R3",
+      "title": "撤批释放",
+      "anchor": "成交前可以撤批",
+      "statement": "成交前船方可以撤批。",
+      "acceptance": "撤批成功后占用减少该批次重量，因此可以接纳原先放不下的新批次。",
+      "status": "confirmed",
+      "blocks": [],
+      "policy": ""
+    },
+    {
+      "id": "R4",
+      "title": "流拍占库",
+      "anchor": "没人买的批次继续占着冷库",
+      "statement": "截止时无人出价的批次继续占用冷库。",
+      "acceptance": "流拍后占用不变，不能再出价。",
+      "status": "confirmed",
+      "blocks": [],
+      "policy": ""
+    },
+    {
+      "id": "R5",
+      "title": "成交释放",
+      "anchor": "卖掉的鱼要拉走",
+      "statement": "成交后货物离港，是否立刻腾出库容还没写进条文。",
+      "acceptance": "若裁决要求释放，成交后占用减少该批次重量，并且只减一次。",
+      "status": "blocked",
+      "blocks": ["Q_capacity"],
+      "policy": ""
+    },
+    {
+      "id": "R6",
+      "title": "窗口与迟到",
+      "anchor": "每天下午四点截止",
+      "statement": "每日窗口截止后不再接受出价。",
+      "acceptance": "晚于截止时间的出价被拒绝，不进入比价。",
+      "status": "confirmed",
+      "blocks": [],
+      "policy": ""
+    },
+    {
+      "id": "R7",
+      "title": "整批成交",
+      "anchor": "一批货只交给一个买方",
+      "statement": "一个批次能否拆给多个买方，渔协还没有定。",
+      "acceptance": "若不拆批，则恰好一名买方获得该批次的全部重量。",
+      "status": "blocked",
+      "blocks": ["Q_split"],
+      "policy": ""
+    },
+    {
+      "id": "R8",
+      "title": "高价优先",
+      "anchor": "谁出价高",
+      "statement": "多个买方同时出价时，价格规则还没有写成条文。",
+      "acceptance": "若裁决是价高者得，则价格更高的有效出价胜出。",
+      "status": "blocked",
+      "blocks": ["Q_tie"],
+      "policy": ""
+    },
+    {
+      "id": "R9",
+      "title": "同价看时间",
+      "anchor": "价格一样",
+      "statement": "价格相同时谁优先，委托书没有写死。",
+      "acceptance": "若裁决是先出价优先，则同价时时间更早者胜出。",
+      "status": "blocked",
+      "blocks": ["Q_tie"],
+      "policy": ""
+    },
+    {
+      "id": "R10",
+      "title": "改价",
+      "anchor": "买方改口",
+      "statement": "同一买方能否改出价，以及时间按哪一笔，都还没定。",
+      "acceptance": "若裁决是替换，则只保留该买方最后一笔出价及其时间。",
+      "status": "blocked",
+      "blocks": ["Q_revise"],
+      "policy": ""
+    },
+    {
+      "id": "R11",
+      "title": "可解释",
+      "anchor": "每笔都要讲得清原因",
+      "statement": "登记、拒绝、成交和流拍都要能解释。",
+      "acceptance": "每个结果都有非空的原因码和说明。",
+      "status": "confirmed",
+      "blocks": [],
+      "policy": ""
+    },
+    {
+      "id": "R12",
+      "title": "只成交一次",
+      "anchor": "一批货只能成交一次",
+      "statement": "同一批次不能成交两次。",
+      "acceptance": "第二次结算被拒绝，胜出者与占用都不再变化；成交后不能再出价。",
+      "status": "confirmed",
+      "blocks": [],
+      "policy": ""
+    }
+  ],
+  "questions": [
+    {
+      "id": "Q_tie",
+      "topic": "tie_break",
+      "irreversible": true,
+      "prompt": "公平是不是价高者得？价格一样时，算早的还是算晚的？",
+      "blocks": ["R8", "R9"]
+    },
+    {
+      "id": "Q_split",
+      "topic": "lot_split",
+      "irreversible": true,
+      "prompt": "一个批次能否拆成多笔，卖给不同买方？",
+      "blocks": ["R7"]
+    },
+    {
+      "id": "Q_capacity",
+      "topic": "capacity_timing",
+      "irreversible": true,
+      "prompt": "冷库是在登记时预占，还是成交时才占用？卖掉之后占用量减不减？",
+      "blocks": ["R2", "R5"]
+    },
+    {
+      "id": "Q_revise",
+      "topic": "bid_revise",
+      "irreversible": true,
+      "prompt": "买方改口以后，旧出价还算数吗？时间按哪一笔？",
+      "blocks": ["R10"]
+    }
+  ],
+  "notes": [
+    {"text": "界面要现代一点", "anchor": "界面要现代一点", "class": "preference"}
+  ],
+  "rejected": [
+    {"text": "报表要全面", "reason": "没有验收标准，不能当成需求"}
+  ]
+}

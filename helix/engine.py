@@ -79,6 +79,7 @@ class Engine:
         self.stage_labels = dict(STAGES)
         self.coder = coder
         self.model = None
+        self._beat: dict | None = None
 
     @classmethod
     def start(cls, scenario: str = "harbor", workdir: Path | None = None, root: Path | None = None, clean: bool = False, coder=None) -> "Engine":
@@ -239,36 +240,65 @@ class Engine:
         else:
             self.paused_agents.discard(agent_id)
 
-    def beat(self) -> dict:
+    def begin_beat(self) -> dict:
+        """开一拍：定节拍号、量代码版本、算出谁该醒。剩下的交给逐角色推进。"""
         if self.status in ("accepted", "failed"):
-            return {**self.public_state(), "stepped": False}
+            return {"stepped": False, "status": self.status, "beat": self.beat_no}
         if self.status == "ready":
             self.status = "running"
         self.beat_no += 1
         code = self.store.items.get("code")
         self.tick_code_rev = 0 if code is None else int(code["rev"])
         # 代码版本在拍首量一次：同一拍里先写测试还是先写代码，只影响展示顺序。
-        lanes = []
-        handled_id = None
-        trigger = None
-        awaken = set(dispatch(self))
-        for agent_id in order(self):
-            if agent_id not in self.harness.agents:
-                continue
-            lane = tick_agent(self, agent_id) if agent_id in awaken else idle_lane(self, agent_id)
-            lanes.append(lane)
-            if lane.get("message_id"):
-                handled_id = lane["message_id"]
-                trigger = {
-                    "agent": agent_id,
-                    "message_id": lane["message_id"],
-                    "kind": lane.get("message_kind") or "",
-                }
-        self.beats.append({"beat": self.beat_no, "trigger": trigger, "lanes": lanes})
+        self._beat = {
+            "lanes": [],
+            "handled_id": None,
+            "trigger": None,
+            "awaken": set(dispatch(self)),
+        }
+        return {"stepped": True, "status": self.status, "beat": self.beat_no}
+
+    def tick_in_beat(self, agent_id: str) -> dict:
+        """在当前这一拍里推进一个角色，按开拍时算好的名单决定 tick 还是空转。"""
+        ctx = self._beat
+        if ctx is None:
+            raise RuntimeError("没有开拍就推进角色")
+        lane = tick_agent(self, agent_id) if agent_id in ctx["awaken"] else idle_lane(self, agent_id)
+        ctx["lanes"].append(lane)
+        if lane.get("message_id"):
+            ctx["handled_id"] = lane["message_id"]
+            ctx["trigger"] = {
+                "agent": agent_id,
+                "message_id": lane["message_id"],
+                "kind": lane.get("message_kind") or "",
+            }
+        return lane
+
+    def end_beat(self) -> dict:
+        """收一拍：落看板、推阶段，必要时直接判验收。"""
+        ctx = self._beat
+        if ctx is None:
+            raise RuntimeError("没有开拍就收拍")
+        self._beat = None
+        self.beats.append({"beat": self.beat_no, "trigger": ctx["trigger"], "lanes": ctx["lanes"]})
         self._project_stage()
         if self.status != "failed" and self.stage == "accept":
             self.status = "accepted"
-        return {**self.public_state(), "stepped": True, "handled_id": handled_id, "beat": self.beat_no}
+        return {
+            **self.public_state(),
+            "stepped": True,
+            "handled_id": ctx["handled_id"],
+            "beat": self.beat_no,
+        }
+
+    def beat(self) -> dict:
+        if not self.begin_beat()["stepped"]:
+            return {**self.public_state(), "stepped": False}
+        for agent_id in order(self):
+            if agent_id not in self.harness.agents:
+                continue
+            self.tick_in_beat(agent_id)
+        return self.end_beat()
 
     def step(self) -> dict:
         return self.beat()

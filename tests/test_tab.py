@@ -4,8 +4,8 @@ import json
 import sys
 
 from helix.coder import ExternalCoder
-from helix.domain import harbor
 from helix.engine import Engine
+from helix.scenario import load_scenario
 
 
 def _lanes(beat):
@@ -16,6 +16,7 @@ def test_tab_same_beat_and_delegate_then_accepts(tmp_path, monkeypatch):
     def boom(*_args, **_kwargs):
         raise AssertionError("分账场不能调用港记的代码模板")
 
+    harbor = load_scenario("harbor").domain
     monkeypatch.setattr(harbor, "render_ledger", boom)
     monkeypatch.setattr(harbor, "render_tests", boom)
     engine = Engine.start("tab", workdir=tmp_path)

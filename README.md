@@ -26,13 +26,33 @@
 
 角色的决策方式写在 `decider`：`scripted` 的角色（例如只钉一次使命的调度员）走脚本步骤，其余角色由场景 `record` 里的步骤决定，新委托里交给模型。
 
-行为归属场景：港记用 `scenarios/harbor/record.json`，分账与签到用 `brain.json`，新委托用内联 `record`。三场统一由 `helix/strategies/recorded.py` 解释；内核不再加载场景策略插件，也没有任何角色分支。
+行为归属场景：港记用 `scenarios/harbor/record.json`，分账与签到用 `brain.json`，新委托用内联 `record`。三场统一由 `helix/strategies/recorded.py` 解释；内核不再加载场景策略插件，也没有任何角色分支。港记的业务模板（领域模型、源码模板、验收用例）放在 `scenarios/harbor/domain.py`，装载时按路径加载；`helix/` 里没有任何 `import` 场景业务的地方。
 
 移交不再写死收件人。方案发布后，运行时查每个技能声明的 `consumes`，把移交广播给所有消费 `spec` 的角色；复核失败的负责人从当前交接信的发送方（或 `code` 的产出者）推导。仲裁也不再查归因表：冲突卷宗自己记录 `owner`，裁决把任务送回它。
 
 暂停按声明生效：只有 `pause_target: true` 的参与者会被「暂停调度员」影响，其余角色照常推进。
 
 协作配置在 `scenarios/*/scenario.json` 的 `collaboration` 段，现在只剩追击配额、往返上限和仲裁开关；归因表已经删除。
+
+## 接到 LangGraph
+
+内核之外还有一层可选的适配层 `helix/framework/langgraph_runner.py`，把同一场场景包成标准的 LangGraph `StateGraph`。每个参与者是一个独立节点 `agent_<id>`，同一拍按 `order` 依次经过，收拍后由条件边决定继续下一拍还是结束：
+
+```
+START → open_beat → agent_conductor → agent_analyst → … → close_beat
+              ↑                                              │
+              └──────────── 未验收：开下一拍 ──────────────────┘
+                                                     accepted / failed → END
+```
+
+`Engine` 仍是唯一事实源：开拍、逐角色推进、收拍被拆成 `begin_beat / tick_in_beat / end_beat`，`beat()` 只是把它们串起来，行为和以前完全一致。检查点存在 `MemorySaver`，所以可以按 `thread_id` 断点续跑；`tests/test_langgraph_runner.py` 会核对图跑法与直接调引擎的拍数和每拍动作逐条相同。
+
+```bash
+py -3 -m helix graph --scenario harbor
+py -3 -m helix graph --scenario streak
+```
+
+这条命令会先打印图的节点与连边，再按拍打印每个角色做了什么。没有装 LangGraph 时只有这个子命令不可用，`run`、`serve` 和测试不受影响。
 
 ## 可以怎么说
 
@@ -97,7 +117,7 @@ HELIX_MODEL_NAME=模型名
 
 在 `agents/` 下新建目录，写 `AGENT.md`（`id/name/voice/budget/fetch_cap/order/tools`，可选 `decider`、`pause_target`）和 `tools.json`；技能 frontmatter 用 `kinds`/`goals` 声明接什么信，用 `consumes`/`produces` 声明吃哪件工件。
 
-内核按 `order` 排队、按 `consumes` 路由移交、按 `produces` 找冲突负责人，不需要改任何 Python。场景在 `scenario.json` 的 `agents` 里声明参战名单，团队互相隔离：港记和分账不加载 `auditor`，签到场才带上它。要换一套整体行为，改场景的 `record`/`brain` 步骤即可；只有需要新的决策原语时才动 `helix/strategies/recorded.py`。任务包与验收契约放在 `helix/task.py`：场景在 `tasks` 里声明 `requires` 与 `checks`，验收时逐条核对，缺工件或切片不合格就不写报告。门禁需要哪些工件、跑哪些谓词由场景的 `gate` 段声明；没声明时才退回内核默认的四件套。
+内核按 `order` 排队、按 `consumes` 路由移交、按 `produces` 找冲突负责人，不需要改任何 Python。场景在 `scenario.json` 的 `agents` 里声明参战名单，团队互相隔离：港记和分账不加载 `auditor`，签到场才带上它。要换一套整体行为，改场景的 `record`/`brain` 步骤即可；只有需要新的决策原语时才动 `helix/strategies/recorded.py`。要加自己的业务代码，就在场景目录放一个 `domain.py`（港记的就是例子），内核按路径加载、不写死场景名。任务包与验收契约放在 `helix/task.py`：场景在 `tasks` 里声明 `requires` 与 `checks`，验收时逐条核对，缺工件或切片不合格就不写报告。门禁需要哪些工件、跑哪些谓词由场景的 `gate` 段声明；没声明时才退回内核默认的四件套。
 
 现成例子：`agents/auditor` 是第六个参与者，`scenarios/streak` 是第三个场景。两者都只新增声明与数据，内核没有改角色逻辑；`auditor` 只在自己的场景里独立跑验收，在港记、分账和新委托里根本不加载。
 
@@ -109,6 +129,7 @@ py -3 -m pytest
 py -3 -m helix run
 py -3 -m helix run --scenario tab
 py -3 -m helix run --scenario streak
+py -3 -m helix graph --scenario harbor
 py -3 -m helix serve
 py -3 -m helix doctor
 ```

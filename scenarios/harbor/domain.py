@@ -1,6 +1,11 @@
-"""港记账本：领域模型、内核源码和验收测试都从裁决长出来。"""
+"""港记账本：领域模型、内核源码和验收测试都从裁决长出来。
+
+这是场景自带的业务插件，内核不 import 它；由 helix/scenario.py 在装载港记时按路径加载。
+"""
 
 from __future__ import annotations
+
+from helix.scenario import ScenarioError
 
 MAPPINGS = [
     {"req": "R1", "component": "Ledger.register", "test": "test_register"},
@@ -43,7 +48,7 @@ SUPPORTED = {
 }
 
 
-class DomainError(Exception):
+class DomainError(ScenarioError):
     pass
 
 

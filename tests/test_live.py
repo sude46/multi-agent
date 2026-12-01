@@ -10,9 +10,9 @@ from pathlib import Path
 import pytest
 from fastapi import HTTPException
 
-from helix.domain import harbor
 from helix.engine import Engine
 from helix.model_client import ENV_BASE, ENV_KEY, ENV_NAME, ModelConfig, OpenAIClient
+from helix.scenario import load_scenario
 from helix.server import RUNS, create_run
 
 
@@ -22,6 +22,8 @@ BRIEF = "三个人一起吃饭，按份数把账单拆开。少喝的人算不�
 def _clear_model_env(monkeypatch) -> None:
     for name in (ENV_BASE, ENV_KEY, ENV_NAME, "HELIX_CODER_COMMAND"):
         monkeypatch.delenv(name, raising=False)
+    # 仓库根的 .env 是开发者的本机配置，这条用例要的是「没配模型」，不要把 .env 读进来。
+    monkeypatch.setattr("helix.model_client._read_dotenv", lambda *args, **kwargs: {})
 
 
 def _lane(engine, agent: str) -> dict:
@@ -96,6 +98,7 @@ def test_one_emit_lands_and_harbor_templates_stay_unused(monkeypatch, tmp_path: 
     def boom(*args, **kwargs):
         raise AssertionError("港记模板不能出现在新委托里")
 
+    harbor = load_scenario("harbor").domain
     monkeypatch.setattr(harbor, "render_ledger", boom)
     monkeypatch.setattr(harbor, "render_tests", boom)
     model = ScriptedModel(

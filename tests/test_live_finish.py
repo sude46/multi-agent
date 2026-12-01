@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from helix.domain import harbor
 from helix.engine import Engine
 from helix.live import answer_live, open_questions
+from helix.scenario import load_scenario
 
 BRIEF = "写一个 greet(name)，返回「你好，名字」。逗号算不算，先不要假设。"
 
@@ -173,6 +173,7 @@ def test_page_reply_and_fake_model_reach_acceptance(monkeypatch, tmp_path: Path)
     def boom(*args, **kwargs):
         raise AssertionError("港记模板不能出现在这场里")
 
+    harbor = load_scenario("harbor").domain
     monkeypatch.setattr(harbor, "render_ledger", boom)
     monkeypatch.setattr(harbor, "render_tests", boom)
     coder = OnceCoder()
@@ -221,6 +222,7 @@ def test_failed_tests_return_only_to_implementer(monkeypatch, tmp_path: Path):
     def boom(*args, **kwargs):
         raise AssertionError("港记模板不能出现在这场里")
 
+    harbor = load_scenario("harbor").domain
     monkeypatch.setattr(harbor, "render_ledger", boom)
     monkeypatch.setattr(harbor, "render_tests", boom)
 

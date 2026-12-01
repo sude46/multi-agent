@@ -1,14 +1,45 @@
-"""加载港记委托，并核对散文、结构化需求和委托方口径是同一份材料。"""
+"""装载场景，并核对散文、结构化需求和委托方口径是同一份材料。
+
+内核不 import 任何场景业务；港记的领域模型与代码模板放在 `scenarios/harbor/domain.py`，
+装载时按路径加载。别的场景要在目录里放自己的 domain.py。
+"""
 
 from __future__ import annotations
 
 import json
+import sys
+from importlib import util as importlib_util
 from pathlib import Path
 
-from helix.domain import harbor
 from helix.intake import IntakeError
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class ScenarioError(Exception):
+    """场景插件报出的业务错误。内核只负责把它转成失败，不认识具体业务。"""
+
+
+def load_domain(base: Path):
+    """按路径加载场景自带的 domain.py；同一个场景只执行一次。"""
+    path = base / "domain.py"
+    if not path.exists():
+        return None
+    name = f"helix_scenario_{base.name}_domain"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib_util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise IntakeError(f"{path} 无法加载")
+    module = importlib_util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop(name, None)
+        raise
+    return module
+
 
 COLLABORATION_DEFAULT = {
     "level": "legacy",
@@ -80,7 +111,9 @@ def load_scenario(scenario_id: str = "harbor", root: Path | None = None) -> Scen
     oracle = json.loads((base / "oracle.json").read_text(encoding="utf-8"))
     mode = data.get("mode") or "harbor"
     if mode == "harbor":
-        domain = {"harbor": harbor}[scenario_id]
+        domain = load_domain(base)
+        if domain is None:
+            raise IntakeError(f"场景 {scenario_id} 缺少 domain.py")
         validate_scenario(data, brief, oracle)
         record_path = base / "record.json"
         steps = json.loads(record_path.read_text(encoding="utf-8"))["steps"] if record_path.exists() else []

@@ -1,4 +1,4 @@
-"""五个角色的回合程序。工具、额度和知识边界由 harness 执行，不由这里放行。
+﻿"""五个角色的回合程序。工具、额度和知识边界由 harness 执行，不由这里放行。
 
 答复、方案门禁、验收结算这类共用动作放在 helix/actions.py，三种场景各自只做自己的部分。
 """
@@ -6,8 +6,8 @@
 from __future__ import annotations
 
 from helix import actions
-from helix.domain.harbor import DomainError
 from helix.intake import initial_prd
+from helix.scenario import ScenarioError
 
 REGISTRY: dict[str, object] = {}
 
@@ -120,7 +120,7 @@ def architect_turn(env, pack, box, skill_def) -> None:
             explain["data"]["excerpt"],
             box.scenario.capacity_kg,
         )
-    except DomainError as exc:
+    except ScenarioError as exc:
         box.fail(str(exc))
         return
     actions.publish_spec(box, spec, "港记领域模型", adr, on_gate_error="notify")
@@ -183,7 +183,7 @@ def write_tests(env, pack, box, skill_def) -> None:
         return
     try:
         source = box.domain.render_tests(spec["data"], requirements["data"])
-    except DomainError as exc:
+    except ScenarioError as exc:
         box.fail(str(exc))
         return
     actions.write_tests(box, "tests/test_ledger.py", source, traced["data"]["id"])
@@ -212,3 +212,4 @@ def run_tests(env, pack, box, skill_def) -> None:
         citation=box.scratch.get("citation", ""),
         summary=summary,
     )
+

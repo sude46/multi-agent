@@ -17,8 +17,8 @@ def _configure_stdout() -> None:
         pass
 
 
-def run_once() -> int:
-    engine = Engine.start(workdir=ROOT / "workspace" / "cli-demo", clean=True)
+def run_once(scenario: str) -> int:
+    engine = Engine.start(scenario, workdir=ROOT / "workspace" / f"cli-{scenario}", clean=True)
     state = engine.play()
     names = {agent["id"]: agent["name"] for agent in state["agents"]}
     for beat in state["beats"]:
@@ -54,12 +54,13 @@ def main() -> None:
     _configure_stdout()
     parser = argparse.ArgumentParser(description="弦枢 Helix")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("run", help="把港记从委托跑到验收")
+    run_parser = sub.add_parser("run", help="从委托跑到验收")
+    run_parser.add_argument("--scenario", default="harbor", help="harbor 或 tab")
     serve_parser = sub.add_parser("serve", help="打开调度台")
     serve_parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     if args.command == "run":
-        raise SystemExit(run_once())
+        raise SystemExit(run_once(args.scenario))
     serve(args.port)
 
 

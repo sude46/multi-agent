@@ -1,0 +1,419 @@
+"""新委托的一拍：模型选一个动作，循环检查后再执行。"""
+
+from __future__ import annotations
+
+import json
+
+from helix.model_client import MISSING, ModelError
+from helix.protocol import KIND_LABELS, ProtocolError
+
+ACTIONS = {"idle", "tool", "emit"}
+EMIT_KINDS = {"task", "handoff", "clarify", "clarify_reply", "critique", "escalate"}
+SYSTEM = """你是弦枢里的一个角色。这一拍只做一件事。
+只回复一个 JSON 对象，不要写 markdown。
+空转：{"action":"idle","because":"原因"}
+调用工具：{"action":"tool","tool":"工具名","args":{},"because":"原因"}
+发信：{"action":"emit","to":"角色id","kind":"handoff","intent":"一句话","payload":{},"because":"原因"}
+kind 只能是 task、handoff、clarify、clarify_reply、critique、escalate。
+移交要带 payload.artifact，请示要带 payload.question_ids，答复要带 payload.decision_ids，复核要带 payload.summary 和非空的 payload.failures。
+工具只能从本角色允许的名单里选。新委托没有预录口径，不要调用 stakeholder.ask；要问人就发 clarify。
+选 code.delegate 只是把任务交给编码代理，你不要自己写源码，也不要宣布验收。
+不可逆口径没有裁决之前，不要在方案或代码里假设。请示发出后，等人在页面上答复。
+decisions 里的 label 就是已经答复的口径。这些问题编号和裁决编号都不要再发 clarify。
+收信人只能是 roles 里的角色 id。
+门禁通过之前不能写代码，也不能跑测试。测试通过后，运行时会写下这场的验收报告。"""
+
+
+def live_tick(engine, agent, memory: dict, inbox: list[dict]) -> dict:
+    from helix.context import Budget
+    from helix.loop import _finish, _record
+    from helix.toolbox import Box
+
+    model = getattr(engine, "model", None)
+    if model is None:
+        engine.status = "failed"
+        engine.reason = MISSING
+        return _finish(engine, agent.id, "idle", "", MISSING, None, [], [])
+    try:
+        raw = model.complete(SYSTEM, _user_prompt(engine, agent, memory, inbox))
+    except ModelError as exc:
+        engine.status = "failed"
+        engine.reason = str(exc)
+        return _finish(engine, agent.id, "idle", "", str(exc), None, [], [])
+    try:
+        choice = _parse(raw)
+    except ModelError as exc:
+        return _refuse(engine, agent.id, str(exc))
+    refusal = _validate(engine, agent, choice)
+    if refusal:
+        return _refuse(engine, agent.id, refusal)
+
+    engine.scratch.setdefault(agent.id, {})["last_refusal"] = ""
+    if choice["action"] == "idle":
+        return _finish(engine, agent.id, "idle", "", choice.get("because") or "模型选择空转", None, [], [])
+
+    message = None
+    reply_to = choice.get("reply_to")
+    if reply_to:
+        message = engine.mailbox.take(agent.id, reply_to)
+        if message is None:
+            reason = f"收件箱里没有 {reply_to}"
+            engine.scratch.setdefault(agent.id, {})["last_refusal"] = reason
+            return _finish(engine, agent.id, "refused", "", reason, None, [], [])
+    decision_id = engine.next_id(f"dec-{agent.id}")
+    env = message if message is not None else {
+        "id": decision_id,
+        "run": engine.id,
+        "from": agent.id,
+        "to": agent.id,
+        "kind": "task",
+        "intent": choice["action"],
+        "caused_by": decision_id,
+        "refs": [],
+        "expects": None,
+        "payload": {"goal": choice["action"], "initiative": True},
+    }
+    tool_name = choice.get("tool")
+    skill_tools = [tool_name] if choice["action"] == "tool" else []
+    if tool_name == "test.run":
+        skill_tools = ["test.run", "artifact.publish"]
+    pack = engine.pack_for(agent, env if message is not None else {"refs": []})
+    box = Box(
+        engine,
+        agent,
+        {"id": "live", "tools": skill_tools, "entry": "live"},
+        Budget(agent.budget, pack["spent"], agent.fetch_cap),
+        message,
+        decision_id=decision_id,
+        force_initiative=message is None,
+    )
+    try:
+        _execute(box, choice)
+    except ProtocolError as exc:
+        return _refuse(engine, agent.id, str(exc))
+    decision = {
+        "action": choice["action"] if choice["action"] != "tool" else tool_name,
+        "because": choice.get("because") or choice["action"],
+    }
+    return _record(engine, agent.id, decision, message, box, "live", pack)
+
+
+def _refuse(engine, agent_id: str, reason: str):
+    from helix.loop import _finish
+
+    engine.scratch.setdefault(agent_id, {})["last_refusal"] = reason
+    engine.timeline.append(
+        {"type": "idle", "beat": engine.beat_no, "agent": agent_id, "because": reason, "refused": True}
+    )
+    return _finish(engine, agent_id, "refused", "", reason, None, [], [])
+
+
+def _user_prompt(engine, agent, memory: dict, inbox: list[dict]) -> str:
+    index = [
+        {"id": item["id"], "slices": list(item.get("slice_names") or item.get("slices") or [])}
+        for item in engine.store.index()
+    ]
+    letters = [
+        {"id": item["id"], "from": item["from"], "kind": item["kind"], "intent": item["intent"]}
+        for item in inbox
+    ]
+    files = []
+    for folder in ("src", "tests"):
+        root = engine.workdir / folder
+        if not root.exists():
+            continue
+        for path in sorted(root.rglob("*")):
+            if path.is_file():
+                files.append(path.relative_to(engine.workdir).as_posix())
+    view = {
+        "role": agent.id,
+        "voice": agent.voice,
+        "goal": agent.body.split("\n", 1)[0],
+        "tools": list(agent.tool_names),
+        "mission": engine.scenario.mission,
+        "brief": engine.scenario.brief,
+        "inbox": letters,
+        "files": files,
+        "artifacts": index,
+        "decisions": [
+            {
+                "id": item["id"],
+                "question_id": item.get("question_id") or "",
+                "topic": item.get("topic") or "",
+                "choice": item.get("choice") or "",
+                "label": item.get("label") or "",
+                "rationale": item.get("rationale") or "",
+            }
+            for item in engine.decisions
+        ],
+        "roles": list(engine.harness.agents),
+        "requirements": [item["id"] for item in engine.requirements],
+        "pending": open_questions(engine),
+        "last_refusal": memory.get("last_refusal") or engine.scratch.get(agent.id, {}).get("last_refusal") or "",
+    }
+    return json.dumps(view, ensure_ascii=False)
+
+
+def _parse(raw: str) -> dict:
+    text = raw.strip()
+    if text.startswith("```"):
+        text = text.strip("`")
+        if text.startswith("json"):
+            text = text[4:]
+        text = text.strip()
+    try:
+        choice = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ModelError("模型没有返回一个 JSON 动作") from exc
+    if not isinstance(choice, dict):
+        raise ModelError("模型必须返回一个 JSON 对象")
+    return choice
+
+
+def _validate(engine, agent, choice: dict) -> str:
+    action = choice.get("action")
+    if action not in ACTIONS:
+        return "动作不在菜单里"
+    if action == "tool":
+        tool = choice.get("tool")
+        if tool not in agent.tool_names:
+            return f"这个角色不能使用 {tool}"
+        if not isinstance(choice.get("args"), dict):
+            return "工具参数必须是对象"
+        catalog = {item["name"]: item for item in engine.harness.catalog}
+        required = catalog.get(tool, {}).get("required") or []
+        missing = [key for key in required if key not in choice["args"]]
+        if missing:
+            return "工具参数缺少：" + "、".join(missing)
+        if tool == "stakeholder.ask" and not (engine.scenario.oracle or {}).get("answers"):
+            return "新委托没有预录口径，要问人就发 clarify"
+        if tool in {"code.write", "code.delegate", "test.run"} and not engine.gate_ok:
+            return "门禁还没通过"
+    if action == "emit":
+        if choice.get("to") not in engine.harness.agents:
+            return "收信人不是这场里的角色"
+        if choice.get("kind") not in EMIT_KINDS or choice.get("kind") not in KIND_LABELS:
+            return "这封信的类型不在协议里"
+        if not isinstance(choice.get("payload"), dict):
+            return "信的正文必须是对象"
+        if not str(choice.get("intent") or "").strip():
+            return "信要有一句话说明意图"
+        if choice.get("kind") == "clarify":
+            ids = (choice.get("payload") or {}).get("question_ids")
+            if not isinstance(ids, list) or not ids:
+                return "请示必须带上问题编号"
+            again = [qid for qid in ids if qid in _settled_ids(engine)]
+            if again:
+                return "这些问题已经有裁决，不要再请示：" + "、".join(str(qid) for qid in again)
+    return ""
+
+
+def _execute(box, choice: dict) -> None:
+    action = choice["action"]
+    if action == "tool":
+        _call_tool(box, choice["tool"], choice["args"])
+        return
+    expects = choice.get("expects")
+    if expects is not None and not isinstance(expects, dict):
+        raise ProtocolError("expects 必须是对象")
+    box.emit(
+        to=choice["to"],
+        kind=choice["kind"],
+        intent=str(choice["intent"]),
+        payload=dict(choice["payload"]),
+        expects=expects,
+    )
+
+
+def _call_tool(box, name: str, args: dict) -> None:
+    if name == "artifact.read":
+        box.read(args["id"], args.get("slice"))
+    elif name == "artifact.publish":
+        box.publish(args["id"], args["kind"], args["title"], args["body"])
+    elif name == "artifact.patch":
+        box.patch(args["id"], args["fields"])
+    elif name == "artifact.list":
+        box.run.store.index()
+    elif name == "decision.record":
+        box.record_decision(args)
+    elif name == "stakeholder.ask":
+        box.ask(list(args["question_ids"]))
+    elif name == "knowledge.search":
+        box.search(args["query"])
+    elif name == "context.pin":
+        box.pin(args["key"], args["text"])
+    elif name == "code.write":
+        box.write_code(args["path"], args["content"])
+    elif name == "code.read":
+        box.read_code(args["path"])
+    elif name == "gate.evaluate":
+        result = box.gate()
+        if result.get("data", {}).get("ok"):
+            box.run.gate_ok = True
+    elif name == "code.delegate":
+        result = box.delegate(
+            {
+                "instruction": args["instruction"],
+                "spec": args["spec"],
+                "failures": list(args.get("failures") or []),
+                "excerpt": args.get("excerpt") or "",
+            }
+        )
+        if not result["ok"]:
+            box.scratch["last_refusal"] = result["error"]
+    elif name == "test.run":
+        result = box.run_tests(args["path"])
+        if result["ok"]:
+            _settle_tests(box, result["data"])
+    else:
+        raise ProtocolError(f"菜单还不能执行 {name}")
+
+
+def _settled_ids(engine) -> set[str]:
+    settled: set[str] = set()
+    for item in engine.decisions:
+        if item.get("id"):
+            settled.add(item["id"])
+        if item.get("question_id"):
+            settled.add(item["question_id"])
+    for item in engine.timeline:
+        message = item.get("message")
+        if not message or message.get("kind") != "clarify_reply":
+            continue
+        payload = message.get("payload") or {}
+        settled.update(payload.get("question_ids") or [])
+        settled.update(payload.get("decision_ids") or [])
+    return settled
+
+
+def open_questions(engine) -> list[dict]:
+    answered = _settled_ids(engine)
+    found: list[dict] = []
+    seen: set[str] = set()
+    prompts = {item["id"]: item.get("prompt") or "" for item in engine.questions}
+    topics = {item["id"]: item.get("topic") or "" for item in engine.questions}
+    for box in engine.mailbox.boxes.values():
+        for message in box:
+            if message.get("kind") != "clarify":
+                continue
+            for qid in message.get("payload", {}).get("question_ids") or []:
+                if qid in answered or qid in seen:
+                    continue
+                seen.add(qid)
+                found.append(
+                    {
+                        "question_id": qid,
+                        "from": message["from"],
+                        "to": message["to"],
+                        "intent": message["intent"],
+                        "prompt": prompts.get(qid) or message["intent"],
+                        "topic": topics.get(qid) or "policy",
+                        "message_id": message["id"],
+                    }
+                )
+    return found
+
+
+def answer_live(engine, question_id: str, choice: str, label: str, rationale: str) -> dict:
+    if engine.scenario.mode != "live":
+        raise ValueError("只有新委托能在页面上答复")
+    choice = str(choice or "").strip()
+    label = str(label or "").strip()
+    rationale = str(rationale or "").strip()
+    if not question_id or not choice or not label or not rationale:
+        raise ValueError("答复要写明问题、选择、口径和理由")
+    pending = {item["question_id"]: item for item in open_questions(engine)}
+    found = pending.get(question_id)
+    if found is None:
+        raise ValueError(f"没有待答复的 {question_id}")
+    decision_id = f"D-{question_id}"
+    engine.decisions.append(
+        {
+            "id": decision_id,
+            "topic": found["topic"] or "policy",
+            "question_id": question_id,
+            "choice": choice,
+            "label": label,
+            "rationale": rationale,
+        }
+    )
+    _confirm_prd(engine, question_id)
+    message = engine.new_message(
+        frm=found["to"],
+        to=found["from"],
+        kind="clarify_reply",
+        intent=label,
+        payload={
+            "decision_ids": [decision_id],
+            "question_ids": [question_id],
+            "choice": choice,
+            "label": label,
+            "rationale": rationale,
+        },
+        caused_by=found["message_id"],
+        refs=[{"decision": decision_id}],
+        expects=None,
+        bootstrap=False,
+    )
+    engine.mailbox.deliver(message)
+    engine.timeline.append(
+        {
+            "type": "message",
+            "id": message["id"],
+            "beat": engine.beat_no,
+            "agent": found["to"],
+            "action": "answer",
+            "message": message,
+            "skill": "live",
+            "trace": [],
+            "emitted": [message["id"]],
+        }
+    )
+    return message
+
+
+def _confirm_prd(engine, question_id: str) -> None:
+    record = engine.store.items.get("prd")
+    if record is None or not isinstance(record.get("body"), dict):
+        return
+    body = record["body"]
+    questions = []
+    for item in body.get("open_questions") or []:
+        copied = dict(item)
+        if copied.get("id") == question_id:
+            copied["resolved"] = True
+        questions.append(copied)
+    resolved = {item["id"] for item in questions if item.get("resolved")}
+    requirements = []
+    for item in body.get("requirements") or []:
+        copied = dict(item)
+        blocks = [qid for qid in (copied.get("blocks") or []) if qid not in resolved]
+        copied["blocks"] = blocks
+        if not blocks and copied.get("status") != "confirmed":
+            copied["status"] = "confirmed"
+        requirements.append(copied)
+    updated = engine.store.patch("prd", {"requirements": requirements, "open_questions": questions})
+    engine.sync_artifact(updated)
+
+
+def _settle_tests(box, data: dict) -> None:
+    from helix import actions
+
+    code = box.run.store.items.get("code")
+    tested_rev = 0 if code is None else int(code["rev"])
+    box.scratch["last_code_rev"] = tested_rev
+    if data["passed"] and not _source_on_disk(box, code):
+        actions.publish_verification(box, data, tested_rev)
+        box.scratch["last_refusal"] = "测试通过，但还没有实现落盘"
+        box.notice("测试通过，但还没有实现落盘")
+        return
+    actions.settle_tests(box, data, tested_rev, report_title="验收报告")
+
+
+def _source_on_disk(box, code) -> bool:
+    if code is not None:
+        path = str((code.get("body") or {}).get("path") or "")
+        if path and (box.run.workdir / path).is_file():
+            return True
+    source = box.run.workdir / "src"
+    return source.is_dir() and any(item.is_file() for item in source.rglob("*.py"))

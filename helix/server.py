@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 
+from helix.arbiter import resolve as resolve_dispute
 from helix.engine import STAGES, Engine
 from helix.harness import load_harness
+from helix.model_client import MISSING, OpenAIClient, model_status
+from helix.live import answer_live
 from helix.protocol import KIND_LABELS
 from helix.scenario import ROOT, load_scenario
 from helix.skillbook import REGISTRY
@@ -39,6 +42,7 @@ def _meta() -> dict:
             "brief": scenario.brief,
             "mission": scenario.mission,
         },
+        "model": model_status(),
     }
 
 
@@ -48,8 +52,19 @@ def meta() -> dict:
 
 
 @app.post("/api/runs")
-def create_run() -> dict:
-    engine = Engine.start()
+def create_run(body: dict | None = Body(default=None)) -> dict:
+    body = body or {}
+    brief = body.get("brief")
+    if isinstance(brief, str) and brief.strip():
+        client = OpenAIClient.from_env()
+        if client is None:
+            raise HTTPException(status_code=400, detail=MISSING)
+        try:
+            engine = Engine.start_live(brief, model=client)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    else:
+        engine = Engine.start(body.get("scenario") or "harbor")
     RUNS[engine.id] = engine
     return {**engine.public_state(), "stepped": False}
 
@@ -68,6 +83,42 @@ def step_run(run_id: str) -> dict:
     if engine is None:
         raise HTTPException(status_code=404, detail="没有这场运行")
     return engine.step()
+
+
+@app.post("/api/runs/{run_id}/reply")
+def reply_run(run_id: str, body: dict = Body()) -> dict:
+    engine = RUNS.get(run_id)
+    if engine is None:
+        raise HTTPException(status_code=404, detail="没有这场运行")
+    try:
+        answer_live(
+            engine,
+            str(body.get("question_id") or ""),
+            str(body.get("choice") or ""),
+            str(body.get("label") or ""),
+            str(body.get("rationale") or ""),
+        )
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return engine.public_state()
+
+
+@app.post("/api/runs/{run_id}/arbitrate")
+def arbitrate_run(run_id: str, body: dict = Body()) -> dict:
+    engine = RUNS.get(run_id)
+    if engine is None:
+        raise HTTPException(status_code=404, detail="没有这场运行")
+    try:
+        resolve_dispute(
+            engine,
+            str(body.get("dispute_id") or ""),
+            str(body.get("choice") or ""),
+            str(body.get("label") or ""),
+            str(body.get("rationale") or ""),
+        )
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return engine.public_state()
 
 
 @app.get("/")

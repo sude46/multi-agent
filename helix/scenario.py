@@ -10,19 +10,66 @@ from helix.intake import IntakeError
 
 ROOT = Path(__file__).resolve().parents[1]
 
+COLLABORATION_DEFAULT = {
+    "level": "legacy",
+    "challenge_quota": {},
+    "critique_round_limit": 2,
+    "dispute": {"enabled": False, "arbiter": "human", "rule_fallback": "conductor", "max_attempts": 2},
+}
+
 
 class Scenario:
-    def __init__(self, data: dict, brief: str, oracle: dict, domain: object) -> None:
+    def __init__(self, data: dict, brief: str, oracle: dict, domain: object, base: Path, brain_steps: list) -> None:
         self.data = data
         self.brief = brief
         self.oracle = oracle
         self.domain = domain
+        self.base = base
         self.id = data["id"]
         self.name = data["name"]
         self.tagline = data["tagline"]
         self.mission = data["mission"]
-        self.capacity_kg = data["capacity_kg"]
+        self.capacity_kg = data.get("capacity_kg")
         self.lesson = data["lesson"]
+        self.mode = data.get("mode") or "harbor"
+        self.brain_steps = brain_steps
+        self._record = data.get("record") or brain_steps or []
+        self.collaboration = data.get("collaboration") or COLLABORATION_DEFAULT
+        self.recorded = base / "recorded"
+        self.max_beats = int(data.get("max_beats") or 16)
+        self.agents = list(data["agents"]) if data.get("agents") else None
+
+    @property
+    def record(self) -> list[dict]:
+        """菜单场的步骤就是 brain_steps，其它场景用数据里声明的 record。"""
+        if self.mode == "menu":
+            return self.brain_steps
+        return self._record
+
+
+def live_scenario(brief: str) -> Scenario:
+    """一场还没录过的委托。没有口径、没有预录步骤，下一拍交给模型。"""
+    data = {
+        "id": "live",
+        "name": "新委托",
+        "tagline": "模型选择下一拍",
+        "mission": "按这段委托做完。不可逆口径没有裁决之前，不要在方案或代码里假设。这里没有预录口径，要问人就发请示。",
+        "lesson": "新委托由模型选动作。港记和分账仍走各自的回归。",
+        "mode": "live",
+        "max_beats": 24,
+        "agents": ["conductor", "analyst", "architect", "verifier", "implementer"],
+        "record": [
+            {
+                "id": "conductor-pin",
+                "agent": "conductor",
+                "action": "pin",
+                "skill": "conduct",
+                "when": {"pinned": False},
+                "tools": ["artifact.publish", "context.pin"],
+            }
+        ],
+    }
+    return Scenario(data, brief.strip(), {"answers": {}}, None, ROOT / "scenarios", [])
 
 
 def load_scenario(scenario_id: str = "harbor", root: Path | None = None) -> Scenario:
@@ -30,9 +77,19 @@ def load_scenario(scenario_id: str = "harbor", root: Path | None = None) -> Scen
     data = json.loads((base / "scenario.json").read_text(encoding="utf-8"))
     brief = (base / "brief.md").read_text(encoding="utf-8")
     oracle = json.loads((base / "oracle.json").read_text(encoding="utf-8"))
-    domain = {"harbor": harbor}[scenario_id]
-    validate_scenario(data, brief, oracle)
-    return Scenario(data, brief, oracle, domain)
+    mode = data.get("mode") or "harbor"
+    if mode == "harbor":
+        domain = {"harbor": harbor}[scenario_id]
+        validate_scenario(data, brief, oracle)
+        record_path = base / "record.json"
+        steps = json.loads(record_path.read_text(encoding="utf-8"))["steps"] if record_path.exists() else []
+    elif mode == "menu":
+        domain = None
+        steps = json.loads((base / "brain.json").read_text(encoding="utf-8"))["steps"]
+        validate_menu(data, brief, oracle, steps)
+    else:
+        raise IntakeError(f"无法识别的场景模式 {mode}")
+    return Scenario(data, brief, oracle, domain, base, steps)
 
 
 def validate_scenario(data: dict, brief: str, oracle: dict) -> None:
@@ -88,3 +145,29 @@ def validate_scenario(data: dict, brief: str, oracle: dict) -> None:
         seen.add(answer["decision_id"])
         if set(answer.get("confirms") or {}) != set(by_q[qid]["blocks"]):
             raise IntakeError(f"{qid} 的口径没有正好确认被它挡住的需求")
+
+
+def validate_menu(data: dict, brief: str, oracle: dict, steps: list) -> None:
+    actions = [step["action"] for step in steps]
+    required = {"publish_prd", "answer", "clarify", "specify", "write_tests", "delegate", "run_tests"}
+    missing = required - set(actions)
+    if missing:
+        raise IntakeError("菜单场缺少动作：" + "、".join(sorted(missing)))
+    if sum(1 for action in actions if action == "delegate") < 2:
+        raise IntakeError("菜单场要分别录下初稿和修复两次委托")
+    prd = next(step["prd"] for step in steps if step["action"] == "publish_prd")
+    questions = {item["id"]: item for item in prd["open_questions"]}
+    requirements = {item["id"]: item for item in prd["requirements"]}
+    if set(oracle.get("answers") or {}) != set(questions):
+        raise IntakeError("委托方口径没有覆盖菜单场里的未决问题")
+    for req in prd["requirements"]:
+        if req.get("anchor", "") not in brief:
+            raise IntakeError(f"委托书里找不到 {req['id']} 的原句")
+    for qid, answer in oracle["answers"].items():
+        if set(answer.get("confirms") or {}) != set(questions[qid].get("blocks") or []):
+            raise IntakeError(f"{qid} 的口径没有正好确认被它挡住的需求")
+    spec = next(step["spec"] for step in steps if step["action"] == "specify")
+    if set(spec.get("policies") or {}) != {item["topic"] for item in oracle["answers"].values()}:
+        raise IntakeError("方案策略没有覆盖委托方口径的主题")
+    if set(requirements) != {item["req"] for item in spec.get("mappings") or []}:
+        raise IntakeError("方案映射没有覆盖菜单场的需求")

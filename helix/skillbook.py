@@ -1,9 +1,13 @@
-"""五个角色的回合程序。工具、额度和知识边界由 harness 执行，不由这里放行。"""
+"""五个角色的回合程序。工具、额度和知识边界由 harness 执行，不由这里放行。
+
+答复、方案门禁、验收结算这类共用动作放在 helix/actions.py，三种场景各自只做自己的部分。
+"""
 
 from __future__ import annotations
 
+from helix import actions
 from helix.domain.harbor import DomainError
-from helix.intake import IntakeError, apply_answers, initial_prd
+from helix.intake import initial_prd
 
 REGISTRY: dict[str, object] = {}
 
@@ -21,7 +25,8 @@ def conduct(env, pack, box, skill_def) -> None:
     del env, pack, skill_def
     if box.scratch.get("pinned"):
         return
-    published = box.publish("brief", "brief", "北港渔协委托书", {"text": box.scenario.brief, "summary": box.scenario.tagline})
+    title = "委托书" if box.scenario.mode == "live" else "北港渔协委托书"
+    published = box.publish("brief", "brief", title, {"text": box.scenario.brief, "summary": box.scenario.tagline})
     if not published["ok"]:
         box.fail(published["error"])
         return
@@ -59,48 +64,7 @@ def elicit(env, pack, box, skill_def) -> None:
 @skill("answer_clarify")
 def answer_clarify(env, pack, box, skill_def) -> None:
     del pack, skill_def
-    question_ids = list(env["payload"]["question_ids"])
-    asked = box.ask(question_ids)
-    if not asked["ok"]:
-        box.fail(asked["error"])
-        return
-    requirements = box.read("prd", "requirements")
-    questions = box.read("prd", "open_questions")
-    if not requirements["ok"] or not questions["ok"]:
-        box.fail(requirements["error"] or questions["error"])
-        return
-    try:
-        updated, decisions = apply_answers(
-            {"requirements": requirements["data"], "open_questions": questions["data"], "summary": ""},
-            asked["data"]["answers"],
-        )
-    except IntakeError as exc:
-        box.fail(str(exc))
-        return
-    for decision in decisions:
-        recorded = box.record_decision(decision)
-        if not recorded["ok"]:
-            box.fail(recorded["error"])
-            return
-    patched = box.patch(
-        "prd",
-        {
-            "requirements": updated["requirements"],
-            "open_questions": updated["open_questions"],
-            "summary": updated["summary"],
-            "rev_note": updated["rev_note"],
-        },
-    )
-    if not patched["ok"]:
-        box.fail(patched["error"])
-        return
-    box.emit(
-        to="architect",
-        kind="clarify_reply",
-        intent="委托方已答复，裁决已入卷",
-        payload={"decision_ids": [item["id"] for item in decisions], "question_ids": question_ids},
-        refs=[{"decision": item["id"]} for item in decisions],
-    )
+    actions.answer_questions(box, list(env["payload"]["question_ids"]), include_ids=True)
 
 
 @skill("architect_turn")
@@ -159,29 +123,7 @@ def architect_turn(env, pack, box, skill_def) -> None:
     except DomainError as exc:
         box.fail(str(exc))
         return
-    if not box.publish("spec", "spec", "港记领域模型", spec)["ok"]:
-        box.fail("领域模型没有入卷")
-        return
-    if not box.publish("adr", "adr", adr["title"], adr)["ok"]:
-        box.fail("架构裁决没有入卷")
-        return
-    gate = box.gate()
-    if not gate["ok"]:
-        box.fail(gate["error"])
-        return
-    if not gate["data"]["ok"]:
-        box.scratch["gate_errors"] = gate["data"]["errors"]
-        box.notice("门禁未通过")
-        return
-    box.run.gate_ok = True
-    box.scratch["waiting"] = []
-    for target in ("implementer", "verifier"):
-        box.emit(
-            to=target,
-            kind="handoff",
-            intent="方案已对齐，可以同时开工",
-            payload={"artifact": "spec"},
-        )
+    actions.publish_spec(box, spec, "港记领域模型", adr, on_gate_error="notify")
 
 
 @skill("implement")
@@ -244,12 +186,7 @@ def write_tests(env, pack, box, skill_def) -> None:
     except DomainError as exc:
         box.fail(str(exc))
         return
-    written = box.write_code("tests/test_ledger.py", source, marker="write_tests")
-    if not written["ok"]:
-        box.fail(written["error"])
-        return
-    box.scratch["tests_written"] = True
-    box.scratch["citation"] = traced["data"]["id"]
+    actions.write_tests(box, "tests/test_ledger.py", source, traced["data"]["id"])
 
 
 @skill("run_tests")
@@ -266,47 +203,12 @@ def run_tests(env, pack, box, skill_def) -> None:
         return
     box.scratch["last_code_rev"] = tested_rev
     data = result["data"]
-    spec = box.run.spec or {}
-    box.publish(
-        "verification",
-        "verification",
-        "验收测试结果",
-        {
-            "passed": data["passed"],
-            "failed": data["failed"],
-            "exit_code": data["exit_code"],
-            "citation": box.scratch.get("citation", ""),
-            "tests": [item["test"] for item in spec.get("mappings") or []],
-            "code_rev": tested_rev,
-        },
-    )
-    if data["passed"]:
-        clarifications = sum(
-            1
-            for item in box.run.timeline
-            if item.get("type") == "message" and item["message"]["kind"] == "clarify"
-        )
-        box.publish(
-            "report",
-            "report",
-            "港记验收报告",
-            {
-                "title": "港记验收报告",
-                "passed": True,
-                "decision_ids": [item["id"] for item in box.run.decisions],
-                "clarifications": clarifications,
-                "repairs": box.run.scratch.get("implementer", {}).get("repairs", 0),
-                "mappings": len(spec.get("mappings") or []),
-                "lesson": box.scenario.lesson,
-            },
-        )
-        box.run.status = "accepted"
-        box.notice("验收通过")
-        return
-    summary = "成交之后冷库占用没有下降" if "test_sale_releases_capacity" in data["failed"] else "验收测试未通过"
-    box.emit(
-        to="implementer",
-        kind="critique",
-        intent=summary,
-        payload={"summary": summary, "failures": data["failed"], "excerpt": data["excerpt"]},
+    summary = "成交之后冷库占用没有下降" if "test_sale_releases_capacity" in data["failed"] else ""
+    actions.settle_tests(
+        box,
+        data,
+        tested_rev,
+        report_title="港记验收报告",
+        citation=box.scratch.get("citation", ""),
+        summary=summary,
     )

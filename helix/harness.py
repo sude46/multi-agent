@@ -43,6 +43,8 @@ class Skill:
         self.kinds = list(meta.get("kinds") or [])
         self.goals = list(meta.get("goals") or [])
         self.tools = list(meta.get("tools") or [])
+        self.consumes = list(meta.get("consumes") or [])
+        self.produces = list(meta.get("produces") or [])
 
     def as_dict(self) -> dict:
         return {
@@ -51,6 +53,8 @@ class Skill:
             "kinds": self.kinds,
             "goals": self.goals,
             "tools": self.tools,
+            "consumes": self.consumes,
+            "produces": self.produces,
             "body": self.body,
             "release_on_settle": self.meta.get("release_on_settle"),
             "raw_meta": self.meta,
@@ -84,6 +88,9 @@ class Agent:
         self.voice = meta["voice"]
         self.budget = int(meta["budget"])
         self.fetch_cap = int(meta["fetch_cap"])
+        self.order = int(meta.get("order") or 10000)
+        self.decider = str(meta.get("decider") or "model")
+        self.pause_target = bool(meta.get("pause_target"))
         self.tool_names = list(meta["tools"])
         self.tools = tools
         self.prefixes = {item["name"]: item.get("path_prefix") for item in tools}
@@ -129,12 +136,20 @@ class Harness:
         return self.agents[agent_id]
 
 
-def load_harness(registry: dict[str, object], root: Path | None = None) -> Harness:
+def load_harness(registry: dict[str, object], root: Path | None = None, agents: list[str] | None = None) -> Harness:
     base = (root or ROOT) / "agents"
     catalog = json.loads((base / "tool_catalog.json").read_text(encoding="utf-8"))["tools"]
     known = {item["name"] for item in catalog}
-    agents: dict[str, Agent] = {}
-    for folder in sorted(path for path in base.iterdir() if path.is_dir()):
+    folders = sorted(path for path in base.iterdir() if path.is_dir())
+    if agents is not None:
+        wanted = list(dict.fromkeys(agents))
+        available = {path.name for path in folders}
+        missing = [name for name in wanted if name not in available]
+        if missing:
+            raise HarnessError("场景声明的参与者不存在：" + "、".join(missing))
+        folders = [path for path in folders if path.name in set(wanted)]
+    found: dict[str, Agent] = {}
+    for folder in folders:
         agent_path = folder / "AGENT.md"
         if not agent_path.exists():
             continue
@@ -163,5 +178,5 @@ def load_harness(registry: dict[str, object], root: Path | None = None) -> Harne
             for doc_path in sorted(knowledge_dir.glob("*.md")):
                 doc_meta, doc_body = split_frontmatter(doc_path.read_text(encoding="utf-8"), doc_path)
                 knowledge.append(Knowledge(doc_meta, doc_body, doc_path))
-        agents[meta["id"]] = Agent(meta, body, allow, skills, knowledge, agent_path.read_text(encoding="utf-8"))
-    return Harness(agents, catalog)
+        found[meta["id"]] = Agent(meta, body, allow, skills, knowledge, agent_path.read_text(encoding="utf-8"))
+    return Harness(found, catalog)

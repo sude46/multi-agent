@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+import os
 import secrets
+import shlex
 import shutil
 from pathlib import Path
 
+from helix import arbiter, policies
 from helix.artifacts import ArtifactStore
+from helix.bus import MessageBus
+from helix.coder import ExternalCoder, ScriptedCoder
 from helix.context import Budget, build_pack
 from helix.harness import load_harness
 from helix.loop import tick_agent
-from helix.mailbox import Mailbox
+from helix.model_client import OpenAIClient
+from helix.participants import Participants
 from helix.protocol import A2A_VERSION, KIND_LABELS, ProtocolError, validate_message
-from helix.scenario import ROOT, load_scenario
+from helix.scenario import ROOT, live_scenario, load_scenario
+from helix.scheduler import dispatch, idle_lane, order
 from helix.skillbook import REGISTRY
+from helix.task import load_tasks
 from helix.toolbox import Box
 
 STAGES = [
@@ -27,18 +35,30 @@ STAGES = [
     ("accept", "验收"),
 ]
 
-BEAT_ORDER = ["conductor", "analyst", "architect", "verifier", "implementer"]
+_UNSET = object()
+
+
+def _coder_from_env():
+    raw = (os.environ.get("HELIX_CODER_COMMAND") or "").strip()
+    if not raw:
+        return None
+    return ExternalCoder(shlex.split(raw, posix=os.name != "nt"))
 
 
 class Engine:
-    def __init__(self, scenario, harness, workdir: Path, run_id: str) -> None:
+    def __init__(self, scenario, harness, workdir: Path, run_id: str, coder=None) -> None:
         self.scenario = scenario
         self.harness = harness
         self.workdir = workdir
         self.id = run_id
         self.store = ArtifactStore()
         self.seq = 0
-        self.mailbox = Mailbox(list(harness.agents))
+        self.participants = Participants(harness)
+        self.bus = MessageBus(list(harness.agents))
+        self.mailbox = self.bus
+        self.policy = policies.for_scenario(scenario)
+        self.tasks = load_tasks(scenario)
+        self.paused_agents: set[str] = set()
         self.timeline: list[dict] = []
         self.beats: list[dict] = []
         self.decisions: list[dict] = []
@@ -49,7 +69,6 @@ class Engine:
         self.pins: list[dict] = []
         self.scratch: dict[str, dict] = {}
         self.gate_ok = False
-        self.conductor_paused = False
         self.beat_no = 0
         self.tick_code_rev = 0
         self.stage = "pending"
@@ -58,19 +77,50 @@ class Engine:
         self.reason = ""
         self.stage_names = [item[0] for item in STAGES]
         self.stage_labels = dict(STAGES)
+        self.coder = coder
+        self.model = None
 
     @classmethod
-    def start(cls, scenario: str = "harbor", workdir: Path | None = None, root: Path | None = None, clean: bool = False) -> "Engine":
+    def start(cls, scenario: str = "harbor", workdir: Path | None = None, root: Path | None = None, clean: bool = False, coder=None) -> "Engine":
         root = root or ROOT
         scenario_obj = load_scenario(scenario, root)
-        harness = load_harness(REGISTRY, root)
+        harness = load_harness(REGISTRY, root, scenario_obj.agents)
         run_id = f"{scenario}-{secrets.token_hex(3)}"
-        folder = workdir or (root / "workspace" / run_id)
+        folder = (workdir or (root / "workspace" / run_id)).resolve()
         if clean and folder.exists():
             shutil.rmtree(folder)
         (folder / "src").mkdir(parents=True, exist_ok=True)
         (folder / "tests").mkdir(parents=True, exist_ok=True)
-        return cls(scenario_obj, harness, folder, run_id if workdir is None else folder.name)
+        if coder is None and scenario_obj.mode == "menu":
+            coder = ScriptedCoder(scenario_obj.recorded)
+        return cls(scenario_obj, harness, folder, run_id if workdir is None else folder.name, coder)
+
+    @classmethod
+    def start_live(
+        cls,
+        brief: str,
+        workdir: Path | None = None,
+        root: Path | None = None,
+        model=None,
+        coder=_UNSET,
+    ) -> "Engine":
+        text = brief.strip()
+        if not text:
+            raise ValueError("委托是空的")
+        root = root or ROOT
+        scenario_obj = live_scenario(text)
+        harness = load_harness(REGISTRY, root, scenario_obj.agents)
+        run_id = f"live-{secrets.token_hex(3)}"
+        folder = (workdir or (root / "workspace" / run_id)).resolve()
+        (folder / "src").mkdir(parents=True, exist_ok=True)
+        (folder / "tests").mkdir(parents=True, exist_ok=True)
+        if coder is _UNSET:
+            coder = _coder_from_env()
+        if model is None:
+            model = OpenAIClient.from_env()
+        engine = cls(scenario_obj, harness, folder, run_id if workdir is None else folder.name, coder)
+        engine.model = model
+        return engine
 
     def next_id(self, prefix: str) -> str:
         self.seq += 1
@@ -111,14 +161,19 @@ class Engine:
             errors.append(f"未知发送方 {frm}")
         if to not in known:
             errors.append(f"未知接收方 {to}")
+        if kind == "clarify_reply":
+            settled = {item["id"] for item in self.decisions}
+            unknown = [item for item in (payload.get("decision_ids") or []) if item not in settled]
+            if unknown:
+                errors.append("答复引用了不存在的裁决：" + "、".join(str(item) for item in unknown))
         if errors:
             raise ProtocolError("；".join(errors))
         return message
 
     def sync_artifact(self, record: dict) -> None:
-        if record["id"] == "prd":
-            self.requirements = record["body"]["requirements"]
-            self.questions = record["body"]["open_questions"]
+        if record["id"] == "prd" and isinstance(record.get("body"), dict):
+            self.requirements = list(record["body"].get("requirements") or [])
+            self.questions = list(record["body"].get("open_questions") or [])
         elif record["id"] == "spec":
             self.spec = record["body"]
         elif record["id"] == "adr":
@@ -162,6 +217,19 @@ class Engine:
             refs=env.get("refs") or [],
         )
 
+    @property
+    def conductor_paused(self) -> bool:
+        """暂停由声明了 pause_target 的参与者决定，内核不写死调度员。"""
+        return bool(self.participants.pause_targets() & self.paused_agents)
+
+    @conductor_paused.setter
+    def conductor_paused(self, value: bool) -> None:
+        for agent_id in self.participants.pause_targets():
+            if value:
+                self.paused_agents.add(agent_id)
+            else:
+                self.paused_agents.discard(agent_id)
+
     def beat(self) -> dict:
         if self.status in ("accepted", "failed"):
             return {**self.public_state(), "stepped": False}
@@ -170,17 +238,24 @@ class Engine:
         self.beat_no += 1
         code = self.store.items.get("code")
         self.tick_code_rev = 0 if code is None else int(code["rev"])
+        # 代码版本在拍首量一次：同一拍里先写测试还是先写代码，只影响展示顺序。
         lanes = []
         handled_id = None
-        for agent_id in BEAT_ORDER:
+        trigger = None
+        awaken = set(dispatch(self))
+        for agent_id in order(self):
             if agent_id not in self.harness.agents:
                 continue
-            self.tick_code_rev = 0 if self.store.items.get("code") is None else int(self.store.items["code"]["rev"])
-            lane = tick_agent(self, agent_id)
+            lane = tick_agent(self, agent_id) if agent_id in awaken else idle_lane(self, agent_id)
             lanes.append(lane)
             if lane.get("message_id"):
                 handled_id = lane["message_id"]
-        self.beats.append({"beat": self.beat_no, "lanes": lanes})
+                trigger = {
+                    "agent": agent_id,
+                    "message_id": lane["message_id"],
+                    "kind": lane.get("message_kind") or "",
+                }
+        self.beats.append({"beat": self.beat_no, "trigger": trigger, "lanes": lanes})
         self._project_stage()
         if self.status != "failed" and self.stage == "accept":
             self.status = "accepted"
@@ -191,7 +266,7 @@ class Engine:
 
     def play(self) -> dict:
         state = self.public_state()
-        for _ in range(16):
+        for _ in range(self.scenario.max_beats):
             if self.status in ("accepted", "failed"):
                 break
             state = self.beat()
@@ -218,7 +293,18 @@ class Engine:
             "stage": self.stage,
             "stages": [{"id": key, "label": label} for key, label in STAGES],
             "stage_log": list(self.stage_log),
-            "queue": [],
+            "queue": [
+                {
+                    "dispute_id": item["id"],
+                    "kind": item["kind"],
+                    "topic": item["topic"],
+                    "summary": item["summary"],
+                    "parties": list(item.get("parties") or []),
+                    "attempts": int(item.get("attempts") or 0),
+                }
+                for item in arbiter.open_items(self)
+            ],
+            "disputes": arbiter.items(self),
             "inboxes": self.mailbox.snapshot(),
             "beats": self.beats,
             "conductor_paused": self.conductor_paused,
@@ -236,11 +322,24 @@ class Engine:
                     "voice": agent.voice,
                     "budget": agent.budget,
                     "fetch_cap": agent.fetch_cap,
+                    "order": agent.order,
+                    "decider": agent.decider,
+                    "pause_target": agent.pause_target,
                 }
                 for agent in self.harness.agents.values()
             ],
+            "tasks": self.tasks,
             "labels": KIND_LABELS,
+            "pending": _pending(self),
         }
+
+
+def _pending(run) -> list[dict]:
+    if run.scenario.mode != "live":
+        return []
+    from helix.live import open_questions
+
+    return open_questions(run)
 
 
 def derive_stage(run) -> str:

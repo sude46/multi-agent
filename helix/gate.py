@@ -8,6 +8,8 @@ def evaluate_gate(
     spec: dict | None,
     adr: dict | None,
     decisions: list[dict],
+    *,
+    questions: list[dict] | None = None,
 ) -> dict:
     errors: list[str] = []
     if not requirements:
@@ -19,12 +21,17 @@ def evaluate_gate(
     if errors:
         return {"ok": False, "errors": errors}
 
+    req_ids = [req["id"] for req in requirements]
     for req in requirements:
         if req.get("status") != "confirmed" or req.get("blocks"):
             errors.append(f"{req.get('id')} 仍是待裁决状态")
+    for question in questions or []:
+        if question.get("resolved"):
+            continue
+        if set(question.get("blocks") or []) & set(req_ids):
+            errors.append(f"{question.get('id')} 仍未被委托方裁决")
     mappings = spec.get("mappings") or []
     mapped = [item.get("req") for item in mappings]
-    req_ids = [req["id"] for req in requirements]
     if sorted(mapped) != sorted(req_ids) or len(mapped) != len(set(mapped)):
         missing = [rid for rid in req_ids if rid not in mapped]
         extra = [rid for rid in mapped if rid not in req_ids]

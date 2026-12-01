@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
 import sys
 
+from helix.coder import CoderError
 from helix.context import Budget, marks
 from helix.gate import evaluate_gate
 from helix.protocol import ProtocolError
@@ -182,6 +184,40 @@ class Box:
         self._note("code.write", True, {"path": path, "marks": marks(content), "marker": marker})
         return {"ok": True, "error": "", "data": {"path": path}}
 
+    def delegate(self, task: dict) -> dict:
+        grant = self._grant("code.delegate")
+        if grant is None:
+            return self._denied()
+        coder = getattr(self.run, "coder", None)
+        if coder is None:
+            error = "这场没有编码代理。要接外部命令，配置 HELIX_CODER_COMMAND"
+            self._note("code.delegate", False, {"error": error})
+            return {"ok": False, "error": error, "data": None}
+        task_path = self.run.workdir / ".helix_task.json"
+        task_path.write_text(json.dumps(task, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            result = coder.write(self.run.workdir, task)
+        except CoderError as exc:
+            self._note("code.delegate", False, {"error": str(exc)})
+            return {"ok": False, "error": str(exc), "data": None}
+        paths = []
+        for item in result.get("files") or []:
+            ok, error = _check_path(item["path"], grant.get("path_prefix"))
+            if not ok:
+                self._note("code.delegate", False, {"path": item["path"], "error": error})
+                return {"ok": False, "error": error, "data": None}
+            target = self.run.workdir / item["path"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(item["content"], encoding="utf-8")
+            paths.append(item["path"])
+        summary = {
+            "coder": result.get("coder") or getattr(coder, "name", "coder"),
+            "paths": paths,
+            "failures": list(task.get("failures") or []),
+        }
+        self._note("code.delegate", True, summary)
+        return {"ok": True, "error": "", "data": summary}
+
     def read_code(self, path: str) -> dict:
         grant = self._grant("code.read")
         if grant is None:
@@ -204,8 +240,13 @@ class Box:
         return {"ok": True, "error": "", "data": content}
 
     def run_tests(self, path: str) -> dict:
-        if self._grant("test.run") is None:
+        grant = self._grant("test.run")
+        if grant is None:
             return self._denied()
+        ok, error = _check_path(path, grant.get("path_prefix"))
+        if not ok:
+            self._note("test.run", False, {"path": path, "error": error})
+            return {"ok": False, "error": error, "data": None}
         env = os.environ.copy()
         env["PYTHONPATH"] = str(self.run.workdir / "src")
         env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -252,7 +293,13 @@ class Box:
     def gate(self) -> dict:
         if self._grant("gate.evaluate") is None:
             return self._denied()
-        result = evaluate_gate(self.run.requirements, self.run.spec, self.run.adr, self.run.decisions)
+        result = evaluate_gate(
+            self.run.requirements,
+            self.run.spec,
+            self.run.adr,
+            self.run.decisions,
+            questions=self.run.questions,
+        )
         self._note("gate.evaluate", result["ok"], {"ok": result["ok"], "errors": result["errors"]})
         if result["ok"]:
             self.notice(f"门禁通过：{len(self.run.requirements)} 条需求都有组件与测试映射")

@@ -10,18 +10,32 @@ from helix.protocol import KIND_LABELS, ProtocolError
 ACTIONS = {"idle", "tool", "emit"}
 EMIT_KINDS = {"task", "handoff", "clarify", "clarify_reply", "critique", "escalate"}
 SYSTEM = """你是弦枢里的一个角色。这一拍只做一件事。
-只回复一个 JSON 对象，不要写 markdown。
+只回复一个 JSON 对象，不要写 markdown。action 只能是 idle、tool、emit 三者之一，拼写必须一致。
 空转：{"action":"idle","because":"原因"}
 调用工具：{"action":"tool","tool":"工具名","args":{},"because":"原因"}
 发信：{"action":"emit","to":"角色id","kind":"handoff","intent":"一句话","payload":{},"because":"原因"}
 kind 只能是 task、handoff、clarify、clarify_reply、critique、escalate。
+工件正文至少这些字段：
+prd: {"requirements":[{"id":"R1","title":"...","status":"confirmed 或 blocked","blocks":[]}],"open_questions":[{"id":"Q1","topic":"...","prompt":"...","blocks":["R1"]}]}
+spec: {"policies":{},"mappings":[{"req":"R1","component":"...","test":"test_..."}],"knowledge_ids":["splitting"]}
+adr: {"title":"...","decision_ids":[],"citation":"splitting","rejected":["放弃的做法"]}，citation 必须在 spec.knowledge_ids 里。
+验收前 tests 和 src 都要有文件；gate.evaluate 的 args 传 {}。
+源码和测试都用 Python：源码写 src/*.py，测试写 tests/test_*.py。
+test.run 的 args 必须是 {"path":"tests/test_xxx.py"}；测试写完后下一拍就 test.run，tests 已存在就不要重写。
 移交要带 payload.artifact，请示要带 payload.question_ids，答复要带 payload.decision_ids，复核要带 payload.summary 和非空的 payload.failures。
 工具只能从本角色允许的名单里选。新委托没有预录口径，不要调用 stakeholder.ask；要问人就发 clarify。
 选 code.delegate 只是把任务交给编码代理，你不要自己写源码，也不要宣布验收。
 不可逆口径没有裁决之前，不要在方案或代码里假设。请示发出后，等人在页面上答复。
 decisions 里的 label 就是已经答复的口径。这些问题编号和裁决编号都不要再发 clarify。
 收信人只能是 roles 里的角色 id。
-门禁通过之前不能写代码，也不能跑测试。测试通过后，运行时会写下这场的验收报告。"""
+门禁通过之前不能写代码，也不能跑测试。测试通过后，运行时会写下这场的验收报告。
+常规顺序：publish prd（body 带 requirements 与 open_questions，被不可逆问题挡住的标 blocked）
+→ 有阻塞就先 clarify，等人答复 → publish spec（policies、mappings）与 adr（title、decision_ids、citation、rejected）
+→ gate.evaluate → 写 tests 再 test.run → 写 src → 再 test.run。
+artifact.publish 的 args 是 {id, kind, title, body}，body 缺字段会让门禁过不了。
+每拍先看 progress 和 your_last：工件已在卷宗里就不要重复发布，上一拍做过的事不要重复；
+需要工件内容就先 artifact.read，读到的内容会在下一拍的 last_read 里。
+缺什么补什么：prd → spec/adr → gate.evaluate → 写 tests → 写 src → test.run。"""
 
 
 def live_tick(engine, agent, memory: dict, inbox: list[dict]) -> dict:
@@ -135,6 +149,9 @@ def _user_prompt(engine, agent, memory: dict, inbox: list[dict]) -> str:
         "inbox": letters,
         "files": files,
         "artifacts": index,
+        "progress": _progress(engine, files),
+        "your_last": _last_action(engine, agent.id),
+        "last_read": (engine.scratch.get(agent.id) or {}).get("last_read") or {},
         "decisions": [
             {
                 "id": item["id"],
@@ -152,6 +169,37 @@ def _user_prompt(engine, agent, memory: dict, inbox: list[dict]) -> str:
         "last_refusal": memory.get("last_refusal") or engine.scratch.get(agent.id, {}).get("last_refusal") or "",
     }
     return json.dumps(view, ensure_ascii=False)
+
+
+def _progress(engine, files: list[str]) -> dict:
+    verification = engine.store.items.get("verification")
+    return {
+        "prd": "prd" in engine.store.items,
+        "requirements": [
+            {"id": item.get("id"), "title": item.get("title"), "status": item.get("status")}
+            for item in engine.requirements
+        ],
+        "decisions": len(engine.decisions),
+        "spec": engine.spec is not None,
+        "adr": engine.adr is not None,
+        "gate_ok": bool(engine.gate_ok),
+        "tests": any(path.startswith("tests/") for path in files),
+        "src": any(path.startswith("src/") for path in files),
+        "verification": bool(verification and verification.get("body", {}).get("passed")),
+    }
+
+
+def _last_action(engine, agent_id: str) -> dict:
+    for item in reversed(engine.timeline):
+        if item.get("agent") != agent_id:
+            continue
+        message = item.get("message") or {}
+        return {
+            "action": item.get("action") or item.get("type"),
+            "because": item.get("because") or message.get("intent") or "",
+            "tools": [entry.get("tool") for entry in item.get("trace") or []],
+        }
+    return {}
 
 
 def _parse(raw: str) -> dict:
@@ -227,7 +275,13 @@ def _execute(box, choice: dict) -> None:
 
 def _call_tool(box, name: str, args: dict) -> None:
     if name == "artifact.read":
-        box.read(args["id"], args.get("slice"))
+        result = box.read(args["id"], args.get("slice"))
+        if result["ok"]:
+            box.scratch["last_read"] = {
+                "id": args["id"],
+                "slice": args.get("slice"),
+                "data": result["data"],
+            }
     elif name == "artifact.publish":
         box.publish(args["id"], args["kind"], args["title"], args["body"])
     elif name == "artifact.patch":

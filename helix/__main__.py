@@ -7,6 +7,7 @@ import json
 import sys
 
 from helix.engine import Engine
+from helix.live import answer_live, open_questions
 from helix.model_client import MISSING, ModelConfig, OpenAIClient, probe
 from helix.protocol import KIND_LABELS
 from helix.scenario import ROOT
@@ -119,6 +120,81 @@ def list_runs(limit: int = 20) -> int:
     return 0
 
 
+def _print_beat(state: dict, beat: dict) -> None:
+    names = {agent["id"]: agent["name"] for agent in state.get("agents") or []}
+    parts = [
+        f"{names.get(lane['agent'], lane['agent'])}:{lane['action']}"
+        for lane in beat["lanes"]
+        if lane["action"] != "idle"
+    ]
+    print(f"第{beat['beat']}拍  " + ("  ".join(parts) or "全员空转"))
+
+
+def _ask_answer(question: dict, ask=input) -> tuple[str, str, str]:
+    print(f"待答复 {question['question_id']}：{question.get('prompt') or question.get('intent') or ''}")
+    choice = str(ask("  选择 > ")).strip()
+    label = str(ask("  口径 > ")).strip()
+    rationale = str(ask("  理由 > ")).strip()
+    if not (choice and label and rationale):
+        raise ValueError("答复要写明选择、口径和理由")
+    return choice, label, rationale
+
+
+def _parse_answers(items) -> dict:
+    parsed = {}
+    for raw in items or []:
+        qid, sep, rest = str(raw).partition("=")
+        parts = [part.strip() for part in rest.split("|")]
+        if not sep or not qid.strip() or len(parts) != 3 or not all(parts):
+            raise ValueError(f"--answer 要写成 Q1=选择|口径|理由：{raw}")
+        parsed[qid.strip()] = (parts[0], parts[1], parts[2])
+    return parsed
+
+
+def _drive(engine, answers: dict, ask=input, max_beats: int = 16) -> dict:
+    """一拍一拍推，遇到待答复就先问人；模型自己做决定，内核只负责推进。"""
+    while engine.status not in ("accepted", "failed") and engine.beat_no < max_beats:
+        for question in open_questions(engine):
+            qid = question["question_id"]
+            choice = answers.get(qid)
+            if choice is None:
+                choice = _ask_answer(question, ask)
+            answer_live(engine, qid, *choice)
+            print(f"  答复 {qid}：{choice[1]}")
+        state = engine.beat()
+        if state.get("stepped") and state.get("beat"):
+            _print_beat(state, state["beats"][-1])
+    state = engine.public_state()
+    if state["status"] not in ("accepted", "failed"):
+        engine.status = "failed"
+        engine.reason = "超过最大节拍"
+        engine.save()
+        state = engine.public_state()
+    return state
+
+
+def run_live(brief: str, max_beats: int = 16, answers: dict | None = None) -> int:
+    """用模型跑一段新委托；没配模型就拒绝开场。"""
+    engine = Engine.start_live(brief)
+    if engine.model is None:
+        print(MISSING)
+        return 2
+    config = getattr(engine.model, "config", None)
+    if config is not None:
+        print(f"模型：{config.model} @ {config.base_url}")
+    print(f"运行：{engine.id}  工作目录：{engine.workdir}")
+    try:
+        state = _drive(engine, answers or {}, max_beats=max_beats)
+    except (ValueError, EOFError) as exc:
+        engine.save()
+        print(f"\n停在待答复：{exc}")
+        return 2
+    print()
+    _print_timeline(state)
+    print(f"\n{state['status']}  阶段={state['stage']}  拍数={engine.beat_no}  {state.get('reason', '')}")
+    return 0 if state["status"] == "accepted" else 1
+
+
 def serve(port: int) -> None:
     import uvicorn
 
@@ -147,6 +223,10 @@ def main() -> None:
     run_parser.add_argument("--scenario", default="harbor", help="harbor 或 tab")
     graph_parser = sub.add_parser("graph", help="用 LangGraph 图跑同一场场景")
     graph_parser.add_argument("--scenario", default="harbor", help="harbor 或 tab")
+    live_parser = sub.add_parser("live", help="用模型跑一段新委托")
+    live_parser.add_argument("--brief", required=True, help="委托原文")
+    live_parser.add_argument("--max-beats", type=int, default=16, dest="max_beats")
+    live_parser.add_argument("--answer", action="append", default=[], metavar="Q1=选择|口径|理由")
     serve_parser = sub.add_parser("serve", help="打开调度台")
     serve_parser.add_argument("--port", type=int, default=8765)
     sub.add_parser("doctor", help="检查模型连通性")
@@ -156,6 +236,13 @@ def main() -> None:
         raise SystemExit(run_once(args.scenario))
     if args.command == "graph":
         raise SystemExit(run_graph(args.scenario))
+    if args.command == "live":
+        try:
+            answers = _parse_answers(args.answer)
+        except ValueError as exc:
+            print(exc)
+            raise SystemExit(2)
+        raise SystemExit(run_live(args.brief, args.max_beats, answers))
     if args.command == "runs":
         raise SystemExit(list_runs())
     if args.command == "doctor":

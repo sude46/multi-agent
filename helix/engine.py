@@ -176,10 +176,53 @@ class Engine:
             raise ProtocolError("；".join(errors))
         return message
 
+    def check_artifact(self, art_id: str, body: object) -> None:
+        """工件进卷宗前先校验形状；模型交回的结构不对就把这一拍退回去。"""
+        if art_id == "prd":
+            if not isinstance(body, dict):
+                raise ProtocolError("需求卷宗必须是对象")
+            requirements = body.get("requirements")
+            questions = body.get("open_questions") or []
+            if not isinstance(requirements, list) or not all(isinstance(item, dict) for item in requirements):
+                raise ProtocolError("需求卷宗的 requirements 必须是对象列表")
+            if not isinstance(questions, list) or not all(isinstance(item, dict) for item in questions):
+                raise ProtocolError("需求卷宗的 open_questions 必须是对象列表")
+            if any(not item.get("id") for item in requirements):
+                raise ProtocolError("每条需求都要有 id")
+        elif art_id == "spec":
+            if (
+                not isinstance(body, dict)
+                or not isinstance(body.get("policies"), dict)
+                or not isinstance(body.get("mappings"), list)
+            ):
+                raise ProtocolError("方案要带 policies 对象和 mappings 列表")
+        elif art_id == "adr":
+            if not isinstance(body, dict):
+                raise ProtocolError("ADR 必须是对象")
+            for key in ("title", "citation", "rejected"):
+                if key not in body:
+                    raise ProtocolError(f"ADR 缺少 {key}")
+
     def sync_artifact(self, record: dict) -> None:
+        self.check_artifact(record["id"], record.get("body"))
         if record["id"] == "prd" and isinstance(record.get("body"), dict):
-            self.requirements = list(record["body"].get("requirements") or [])
-            self.questions = list(record["body"].get("open_questions") or [])
+            # 模型交回的需求字段可能不全：缺标题用编号，缺状态按已确认处理。
+            requirements = []
+            for item in record["body"].get("requirements") or []:
+                copied = dict(item)
+                copied["title"] = copied.get("title") or copied.get("id") or ""
+                copied["status"] = copied.get("status") or "confirmed"
+                copied["blocks"] = list(copied.get("blocks") or [])
+                requirements.append(copied)
+            questions = []
+            for item in record["body"].get("open_questions") or []:
+                copied = dict(item)
+                copied["topic"] = copied.get("topic") or "policy"
+                copied["prompt"] = copied.get("prompt") or copied.get("id") or ""
+                copied["blocks"] = list(copied.get("blocks") or [])
+                questions.append(copied)
+            self.requirements = requirements
+            self.questions = questions
         elif record["id"] == "spec":
             self.spec = record["body"]
         elif record["id"] == "adr":

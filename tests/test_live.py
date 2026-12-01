@@ -59,6 +59,15 @@ def test_new_brief_without_model_fails_and_harbor_post_still_starts(monkeypatch,
     assert started["status"] == "ready"
 
 
+def test_artifact_shape_is_checked_before_it_lands(tmp_path: Path):
+    from helix.protocol import ProtocolError
+
+    engine = Engine.start_live(BRIEF, workdir=tmp_path / "live", model=object(), coder=None)
+    with pytest.raises(ProtocolError):
+        engine.check_artifact("prd", {"requirements": ["R1"], "open_questions": []})
+    engine.check_artifact("prd", {"requirements": [], "open_questions": []})
+
+
 def test_bad_action_is_refused_and_the_next_prompt_sees_it(tmp_path: Path):
     from helix.model_client import ScriptedModel
 

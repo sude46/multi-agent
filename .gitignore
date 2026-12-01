@@ -4,3 +4,4 @@ workspace/
 *.pyc
 .venv/
 .pytest_tmp/
+.env

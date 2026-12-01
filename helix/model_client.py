@@ -6,11 +6,27 @@ import json
 import os
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 ENV_BASE = "HELIX_MODEL_BASE_URL"
 ENV_KEY = "HELIX_MODEL_API_KEY"
 ENV_NAME = "HELIX_MODEL_NAME"
 MISSING = f"新委托需要配置模型：{ENV_BASE}、{ENV_KEY}、{ENV_NAME}"
+DOTENV = Path(__file__).resolve().parent.parent / ".env"
+
+
+def _read_dotenv(path: Path = DOTENV) -> dict[str, str]:
+    """读仓库根目录的 .env；真实环境变量仍然优先。"""
+    if not path.exists():
+        return {}
+    found: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        text = line.strip()
+        if not text or text.startswith("#") or "=" not in text:
+            continue
+        key, value = text.split("=", 1)
+        found[key.strip()] = value.strip().strip('"').strip("'")
+    return found
 
 
 class ModelError(Exception):
@@ -29,7 +45,11 @@ class ModelConfig:
 
     @classmethod
     def from_env(cls, environ: dict | None = None) -> "ModelConfig | None":
-        env = os.environ if environ is None else environ
+        if environ is None:
+            env = _read_dotenv()
+            env.update(os.environ)
+        else:
+            env = environ
         base = (env.get(ENV_BASE) or "").strip()
         key = (env.get(ENV_KEY) or "").strip()
         name = (env.get(ENV_NAME) or "").strip()

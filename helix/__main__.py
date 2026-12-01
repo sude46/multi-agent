@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import datetime
 
+from helix import evaluate as evaluator
 from helix.engine import Engine
 from helix.live import answer_live, open_questions
 from helix.model_client import MISSING, ModelConfig, OpenAIClient, probe
@@ -195,6 +197,41 @@ def run_live(brief: str, max_beats: int = 16, answers: dict | None = None) -> in
     return 0 if state["status"] == "accepted" else 1
 
 
+def run_eval(suite: str, runs: int = 1, max_beats: int = 12, only: list[str] | None = None) -> int:
+    """跑一个评测集，按用例和轮次记录结果。"""
+    rows = evaluator.evaluate(suite, runs=runs, max_beats=max_beats, only=only)
+    if not rows:
+        print(f"{suite} 里没有委托")
+        return 2
+    print(f"{'用例':<16}{'轮次':>4}  {'状态':<8}{'拍数':>4}{'耗时':>7}{'问':>3}{'修':>3}{'读':>3}  检查")
+    for row in rows:
+        checks = "；".join(row["checks"]) or "ok"
+        print(
+            f"{row['case']:<16}{row['run']:>4}  {row['status']:<8}"
+            f"{row['beats']:>4}{row['seconds']:>7}{row['questions']:>3}{row['critiques']:>3}{row['reads']:>3}  {checks}"
+        )
+    stats = evaluator.summary(rows)
+    print(f"\n通过 {stats['accepted']}/{stats['total']}  平均 {stats['avg_beats']} 拍  {stats['avg_seconds']} 秒")
+    if stats["checked"]:
+        print(f"期望 {stats['checks_ok']}/{stats['checked']} 命中")
+    folder = ROOT / "workspace" / "evals"
+    folder.mkdir(parents=True, exist_ok=True)
+    report = folder / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
+    report.write_text(
+        json.dumps(
+            {"suite": suite, "runs": runs, "max_beats": max_beats, "summary": stats, "rows": rows},
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    print(f"报告：{report}")
+    if any(row["status"] == "no_model" for row in rows):
+        return 2
+    clean = stats["accepted"] == stats["total"] and stats["checks_ok"] == stats["checked"]
+    return 0 if clean else 1
+
+
 def serve(port: int) -> None:
     import uvicorn
 
@@ -227,6 +264,11 @@ def main() -> None:
     live_parser.add_argument("--brief", required=True, help="委托原文")
     live_parser.add_argument("--max-beats", type=int, default=16, dest="max_beats")
     live_parser.add_argument("--answer", action="append", default=[], metavar="Q1=选择|口径|理由")
+    eval_parser = sub.add_parser("eval", help="跑评测集并记录通过率")
+    eval_parser.add_argument("--suite", default="evals/basic")
+    eval_parser.add_argument("--runs", type=int, default=1)
+    eval_parser.add_argument("--max-beats", type=int, default=12, dest="max_beats")
+    eval_parser.add_argument("--only", action="append", default=[], help="只跑指定用例名")
     serve_parser = sub.add_parser("serve", help="打开调度台")
     serve_parser.add_argument("--port", type=int, default=8765)
     sub.add_parser("doctor", help="检查模型连通性")
@@ -243,6 +285,8 @@ def main() -> None:
             print(exc)
             raise SystemExit(2)
         raise SystemExit(run_live(args.brief, args.max_beats, answers))
+    if args.command == "eval":
+        raise SystemExit(run_eval(args.suite, args.runs, args.max_beats, args.only))
     if args.command == "runs":
         raise SystemExit(list_runs())
     if args.command == "doctor":

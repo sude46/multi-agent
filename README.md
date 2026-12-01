@@ -2,7 +2,23 @@
 
 弦枢是一个严格多 Agent 的研发运行时内核（L2「有来有回」）。内核不认识角色名：参与者、上场顺序、决策方式和工件能力都由 `agents/` 下的声明决定；消息走 A2A/1 信封，移交按 `consumes` 路由，冲突写卷宗等人工裁决。
 
-这一版的「思考」不是大语言模型。三个演示场景都用录制好的步骤：每个角色的下一拍由站立目标决定，看自己的记忆、信箱和卷宗。内核本身是通用的——新增 Agent 只需加声明，不必改 Python；场景用 `record`/`brain` 步骤声明自己的行为。
+这一版有两种推进方式。港记、分账、签到三场演示用录制步骤，离线可复现，是回归基线；新委托交给模型，每一拍在允许的动作里选一个。两种方式共用同一个内核：新增 Agent 只需加声明，不必改 Python；场景用 `record`/`brain` 步骤声明自己的行为。
+
+## 现在能做什么
+
+- 三场录制回归：`harbor`、`tab`、`streak`，不配模型也能跑完验收。
+- 新委托走模型：命令行 `helix live` 或调度台文本框，每拍由模型选动作；没配模型直接拒绝开场。
+- 两种推进方式：自带节拍引擎 `helix run`，或 LangGraph 图 `helix graph`，两条路的每拍动作逐条一致。
+- 运行落盘：开场与每拍写 `workspace/<run>/run.json`，`helix runs` 列出已落盘的运行。
+- 评测集：`evals/basic` 下是固定委托，`helix eval` 重复跑并记录通过率、拍数和耗时。
+- 本地调度台：`helix serve` 打开 <http://127.0.0.1:8765>，页面在 `web/`，原生 HTML/CSS/JS，没有构建步骤。
+
+## 还不是什么
+
+- 不是多租户平台：单进程、运行态在内存，没有鉴权、并发控制、任务队列。
+- 不能从快照续跑：`run.json` 是审计记录；LangGraph 的 `MemorySaver` 也只在进程内有效。
+- 三场录制场景不是自主决策；模型自主只在 `live` 路径，且目前只验证过简单委托。
+- 工具没有沙箱：`code.write` 只做路径前缀检查，编码代理是外部命令。
 
 ## 一场港记会经历什么
 
@@ -45,7 +61,7 @@ START → open_beat → agent_conductor → agent_analyst → … → close_beat
                                                      accepted / failed → END
 ```
 
-`Engine` 仍是唯一事实源：开拍、逐角色推进、收拍被拆成 `begin_beat / tick_in_beat / end_beat`，`beat()` 只是把它们串起来，行为和以前完全一致。检查点存在 `MemorySaver`，所以可以按 `thread_id` 断点续跑；`tests/test_langgraph_runner.py` 会核对图跑法与直接调引擎的拍数和每拍动作逐条相同。
+`Engine` 仍是唯一事实源：开拍、逐角色推进、收拍被拆成 `begin_beat / tick_in_beat / end_beat`，`beat()` 只是把它们串起来，行为和以前完全一致。检查点用 `MemorySaver`，只在当前进程内有效；进程退出后 `run.json` 还能查，但不能从它续跑。`tests/test_langgraph_runner.py` 会核对图跑法与直接调引擎的拍数和每拍动作逐条相同。
 
 ```bash
 py -3 -m helix graph --scenario harbor
@@ -67,6 +83,29 @@ py -3 -m helix graph --scenario streak
 `py -3 -m helix run --scenario tab` 走同一套循环和信箱，委托只是一段散文。少喝算不算半份、余数归谁，仍然要请示，只有需求分析师能问委托方。方案对齐的那一拍，测试先把录好的用例写入 `tests/`，开发把方案交给编码代理，不调用港记的 `render_ledger`。初稿把余数给了最后一人，测试失败后只打回开发，代理交回修复稿后再验收。
 
 这场还不是通用平台。需求卷宗、方案、测试文稿和编码代理的两稿源码都是事先录好的，放在 `scenarios/tab/`。`code.delegate` 可以换成外部命令：命令读取工作目录里的 `.helix_task.json`，从标准输出交回文件。默认测试用的是录好的稿，不调用本机的 OpenCode 或 Pi。在一场没有录好稿的新需求被做完之前，简历不要写成通用平台。
+
+## 评测
+
+`evals/basic` 里是三段没有歧义的委托。改提示词、换模型或动内核之后，用它看能力有没有退步：
+
+```bash
+py -3 -m helix eval --suite evals/basic --runs 2
+py -3 -m helix eval --suite evals/basic --only 02-add --runs 3
+```
+
+每条用例重复 `--runs` 次，记录状态、拍数、耗时，以及请示（问）、复核（修）、工件读取（读）的次数。`accepted` 算通过；遇到请示记 `blocked`（评测不替人回答）；没配模型记 `no_model`。明细写到 `workspace/evals/<时间>.json`。
+
+用例旁边可以放一个同名 `.json`：
+
+```json
+{
+  "answers": {"Q1": ["选择", "口径", "理由"], "*": ["兜底选择", "口径", "理由"]},
+  "faults": {"test_run_failures": 1},
+  "expect": {"clarify": true, "min_decisions": 1, "min_critiques": 1, "max_read_marks": 1600}
+}
+```
+
+`answers` 预填请示，`"*"` 兜住模型自己起的问题编号；`faults` 是评测用的失败注入，`test_run_failures` 会让前几次 `test.run` 直接返回失败，用来验证复核与修复链路；`expect` 只报告偏差，不改运行状态。想加用例，往 `evals/basic/` 放一个 `.md` 就行。
 
 ## 接模型
 
@@ -139,12 +178,15 @@ py -3 -m helix run
 py -3 -m helix run --scenario tab
 py -3 -m helix run --scenario streak
 py -3 -m helix graph --scenario harbor
+py -3 -m helix live --brief "写一个 greet(name)，返回「你好，」加名字。"
 py -3 -m helix runs
 py -3 -m helix serve
 py -3 -m helix doctor
 ```
 
-调度台在 <http://127.0.0.1:8765>。先看委托书，再「开始运行」。主画面里每个参战角色一条泳道，同一拍的动作带同一个节拍号。左侧「待处理」按人分开。逐步是往前一拍，也可以一次跑完。验收之后，卷宗里能看到内核的两稿：初稿少一次库容释放，修订稿补上。界面上的阶段是从卷宗推出来的，不负责叫醒下一个角色。
+调度台在 <http://127.0.0.1:8765>。页面就是 `web/index.html`、`web/app.js`、`web/styles.css`，原生 HTML/CSS/JS，没有构建步骤；`helix serve` 直接把这些文件发给浏览器。它是单用户的本地控制台，不是对外服务：没有登录，运行态在进程内存里，重启后只能从 `workspace/*/run.json` 看历史。
+
+先看委托书，再「开始运行」。主画面里每个参战角色一条泳道，同一拍的动作带同一个节拍号。左侧「待处理」按人分开。逐步是往前一拍，也可以一次跑完。验收之后，卷宗里能看到内核的两稿：初稿少一次库容释放，修订稿补上。界面上的阶段是从卷宗推出来的，不负责叫醒下一个角色。文本框里可以贴一段新委托，走模型那条路；遇到请示会在页面上等人答复。
 
 运行状态会落在工作目录的 `run.json`：开场先写一份 ready，之后每拍覆盖一次，所以进程退出也能看到这场停在哪。`py -3 -m helix runs` 列出已落盘的运行。这是审计快照，还不能从快照续跑；续跑要先把引擎状态做成可恢复的。
 

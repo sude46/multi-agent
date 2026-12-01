@@ -251,6 +251,18 @@ class Box:
         if not ok:
             self._note("test.run", False, {"path": path, "error": error})
             return {"ok": False, "error": error, "data": None}
+        remaining = int(self.run.faults.get("test_run_failures") or 0)
+        if remaining > 0:
+            # 评测用的失败注入：不执行 pytest，直接交回一次失败，验证修复链路。
+            self.run.faults["test_run_failures"] = remaining - 1
+            data = {
+                "passed": False,
+                "exit_code": 1,
+                "failed": ["test_injected_failure"],
+                "excerpt": "AssertionError: 注入的测试失败（评测用）",
+            }
+            self._note("test.run", False, {"path": path, "injected": True, **data})
+            return {"ok": True, "error": "", "data": data}
         env = os.environ.copy()
         env["PYTHONPATH"] = str(self.run.workdir / "src")
         env["PYTHONDONTWRITEBYTECODE"] = "1"

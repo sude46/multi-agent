@@ -1,0 +1,9 @@
+{
+  "expect": {
+    "status": "accepted",
+    "no_clarify": true,
+    "min_reads": 1,
+    "max_read_marks": 1600,
+    "max_beats": 16
+  }
+}

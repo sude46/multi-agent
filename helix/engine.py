@@ -64,6 +64,7 @@ class Engine:
         self.timeline: list[dict] = []
         self.beats: list[dict] = []
         self.decisions: list[dict] = []
+        self.sent_kinds: dict[str, int] = {}
         self.requirements: list[dict] = []
         self.questions: list[dict] = []
         self.spec: dict | None = None
@@ -81,6 +82,7 @@ class Engine:
         self.stage_labels = dict(STAGES)
         self.coder = coder
         self.model = None
+        self.faults: dict = {}
         self._beat: dict | None = None
 
     @classmethod
@@ -108,6 +110,7 @@ class Engine:
         root: Path | None = None,
         model=None,
         coder=_UNSET,
+        faults: dict | None = None,
     ) -> "Engine":
         text = brief.strip()
         if not text:
@@ -125,6 +128,7 @@ class Engine:
             model = OpenAIClient.from_env()
         engine = cls(scenario_obj, harness, folder, run_id if workdir is None else folder.name, coder)
         engine.model = model
+        engine.faults = dict(faults or {})
         engine.save()
         return engine
 
@@ -174,6 +178,7 @@ class Engine:
                 errors.append("答复引用了不存在的裁决：" + "、".join(str(item) for item in unknown))
         if errors:
             raise ProtocolError("；".join(errors))
+        self.sent_kinds[message["kind"]] = self.sent_kinds.get(message["kind"], 0) + 1
         return message
 
     def check_artifact(self, art_id: str, body: object) -> None:

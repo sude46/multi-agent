@@ -1,0 +1,12 @@
+{
+  "faults": {
+    "test_run_failures": 1
+  },
+  "expect": {
+    "status": "accepted",
+    "no_clarify": true,
+    "min_critiques": 1,
+    "min_test_runs": 2,
+    "max_beats": 16
+  }
+}

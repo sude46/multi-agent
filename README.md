@@ -97,7 +97,7 @@ HELIX_MODEL_NAME=模型名
 
 在 `agents/` 下新建目录，写 `AGENT.md`（`id/name/voice/budget/fetch_cap/order/tools`，可选 `decider`、`pause_target`）和 `tools.json`；技能 frontmatter 用 `kinds`/`goals` 声明接什么信，用 `consumes`/`produces` 声明吃哪件工件。
 
-内核按 `order` 排队、按 `consumes` 路由移交、按 `produces` 找冲突负责人，不需要改任何 Python。场景在 `scenario.json` 的 `agents` 里声明参战名单，团队互相隔离：港记和分账不加载 `auditor`，签到场才带上它。要换一套整体行为，改场景的 `record`/`brain` 步骤即可；只有需要新的决策原语时才动 `helix/strategies/recorded.py`。任务包与验收契约放在 `helix/task.py`：场景在 `tasks` 里声明 `requires` 与 `checks`，验收时逐条核对，缺工件或切片不合格就不写报告。门禁在 harbor/tab 仍核对 prd/spec/adr 四件套，但内核不再强制所有场景都长这样。
+内核按 `order` 排队、按 `consumes` 路由移交、按 `produces` 找冲突负责人，不需要改任何 Python。场景在 `scenario.json` 的 `agents` 里声明参战名单，团队互相隔离：港记和分账不加载 `auditor`，签到场才带上它。要换一套整体行为，改场景的 `record`/`brain` 步骤即可；只有需要新的决策原语时才动 `helix/strategies/recorded.py`。任务包与验收契约放在 `helix/task.py`：场景在 `tasks` 里声明 `requires` 与 `checks`，验收时逐条核对，缺工件或切片不合格就不写报告。门禁需要哪些工件、跑哪些谓词由场景的 `gate` 段声明；没声明时才退回内核默认的四件套。
 
 现成例子：`agents/auditor` 是第六个参与者，`scenarios/streak` 是第三个场景。两者都只新增声明与数据，内核没有改角色逻辑；`auditor` 只在自己的场景里独立跑验收，在港记、分账和新委托里根本不加载。
 

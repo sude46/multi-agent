@@ -77,6 +77,9 @@ scenario 配置 ──> Scheduler（ready 集合 + 派发顺序 + beat.trigger�
 
 ### P2 策略与动作收敛
 - 已落地：`helix/strategies/recorded.py` 是唯一的通用录制策略；港记迁到 `scenarios/harbor/record.json`，`scenarios/harbor/policy.py` 已删除；`scripted_harbor/scripted_tab` 已删除；`helix/policies.py` 只返回 recorded。
+- 已落地：门禁由场景 `gate` 段声明 `requires/predicates`，内核 `helix/gate.py` 只保留谓词库与默认回退。
+- 已落地：`helix/replay.py` 可把运行存成快照，校验因果并比较两次运行的指纹。
+- 已落地：调度台按 `state.agents` 的 order 渲染任意名单，新增“任务”页展示任务包与门禁。
 - 新增 `helix/actions.py`：收编 `skillbook.py` 与 `menu_exec.py` 的重复实现（answer / specify / implement-delegate / write_tests / run_tests / settle-report）。
 - `skillbook.REGISTRY` 保留同名 entry，内部转调 actions；`menu_exec` 变薄适配。
 - 验证：pytest + 两个场景 CLI；重点 `test_tab.py`。

@@ -7,7 +7,7 @@
   "fetch_cap": 1600,
   "order": 30,
   "goal": "有未裁决的不可逆问题就请示一次；裁决齐了就写方案并自己做门禁",
-  "tools": ["artifact.read", "artifact.publish", "knowledge.search", "gate.evaluate"]
+  "tools": ["artifact.read", "artifact.publish", "artifact.patch", "knowledge.search", "gate.evaluate"]
 }
 ---
 

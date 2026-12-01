@@ -6,7 +6,7 @@
   "tools": ["artifact.read", "artifact.publish", "test.run"],
   "entry": "run_tests",
   "consumes": ["code"],
-  "produces": ["report"]
+  "produces": ["verification", "report"]
 }
 ---
 

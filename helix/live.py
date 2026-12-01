@@ -29,6 +29,7 @@ test.run 的 args 必须是 {"path":"tests/test_xxx.py"}；测试写完后下一
 decisions 里的 label 就是已经答复的口径。这些问题编号和裁决编号都不要再发 clarify。
 收信人只能是 roles 里的角色 id。
 门禁通过之前不能写代码，也不能跑测试。测试通过后，运行时会写下这场的验收报告。
+门禁返回的 errors 要逐条修掉；spec.policies 的键必须和 decisions 里的 topic 一一对应，修完重新 gate.evaluate。
 常规顺序：publish prd（body 带 requirements 与 open_questions，被不可逆问题挡住的标 blocked）
 → 有阻塞就先 clarify，等人答复 → publish spec（policies、mappings）与 adr（title、decision_ids、citation、rejected）
 → gate.evaluate → 写 tests 再 test.run → 写 src → 再 test.run。
@@ -152,6 +153,8 @@ def _user_prompt(engine, agent, memory: dict, inbox: list[dict]) -> str:
         "progress": _progress(engine, files),
         "your_last": _last_action(engine, agent.id),
         "last_read": (engine.scratch.get(agent.id) or {}).get("last_read") or {},
+        "last_gate": (engine.scratch.get(agent.id) or {}).get("last_gate") or {},
+        "next_step": _next_step(engine, agent),
         "decisions": [
             {
                 "id": item["id"],
@@ -218,6 +221,35 @@ def _parse(raw: str) -> dict:
     return choice
 
 
+def _repeat_guard(engine, agent, tool: str, args: dict) -> str:
+    """同一个工具、同一组参数连做三次就退回，逼模型换一种推进方式。"""
+    key = tool + ":" + json.dumps(args, sort_keys=True, ensure_ascii=False)
+    scratch = engine.scratch.setdefault(agent.id, {})
+    if scratch.get("repeat_key") == key:
+        scratch["repeat_count"] = int(scratch.get("repeat_count") or 1) + 1
+    else:
+        scratch["repeat_key"] = key
+        scratch["repeat_count"] = 1
+    if scratch["repeat_count"] > 2:
+        return "同一个动作已经连续做了三次，换个推进方式"
+    return ""
+
+
+def _next_step(engine, agent) -> str:
+    """门禁未过时给出下一步；只对能评审的角色说，避免替模型做决定。"""
+    store = engine.store.items
+    if "prd" not in store and agent.id in engine.participants.producers_of("prd"):
+        return "裁决齐了就发布 prd（body 带 requirements 与 open_questions），不要反复答复同一批裁决"
+    if "gate.evaluate" not in (agent.tools or []) or engine.gate_ok:
+        return ""
+    if "spec" not in store or "adr" not in store:
+        return ""
+    errors = ((engine.scratch.get(agent.id) or {}).get("last_gate") or {}).get("errors") or []
+    if errors:
+        return "门禁未过：" + "；".join(str(item) for item in errors) + "。用 artifact.patch 修订后再评审，不要只读"
+    return "spec 与 adr 已齐，调用 gate.evaluate"
+
+
 def _validate(engine, agent, choice: dict) -> str:
     action = choice.get("action")
     if action not in ACTIONS:
@@ -237,6 +269,14 @@ def _validate(engine, agent, choice: dict) -> str:
             return "新委托没有预录口径，要问人就发 clarify"
         if tool in {"code.write", "code.delegate", "test.run"} and not engine.gate_ok:
             return "门禁还没通过"
+        if tool == "knowledge.search":
+            used = int((engine.scratch.get(agent.id) or {}).get("search_count") or 0)
+            if used >= 2:
+                return "检索次数已经用完，先发布方案或 ADR"
+            engine.scratch.setdefault(agent.id, {})["search_count"] = used + 1
+        problem = _repeat_guard(engine, agent, tool, choice.get("args") or {})
+        if problem:
+            return problem
     if action == "emit":
         if choice.get("to") not in engine.harness.agents:
             return "收信人不是这场里的角色"
@@ -253,6 +293,11 @@ def _validate(engine, agent, choice: dict) -> str:
             again = [qid for qid in ids if qid in _settled_ids(engine)]
             if again:
                 return "这些问题已经有裁决，不要再请示：" + "、".join(str(qid) for qid in again)
+        if choice.get("kind") == "clarify_reply":
+            ids = (choice.get("payload") or {}).get("decision_ids") or []
+            done = set(getattr(engine, "answered_decisions", set()) or set())
+            if ids and all(qid in done for qid in ids):
+                return "这些裁决已经答复过，先去发布 prd 或推进"
     return ""
 
 
@@ -302,6 +347,7 @@ def _call_tool(box, name: str, args: dict) -> None:
         box.read_code(args["path"])
     elif name == "gate.evaluate":
         result = box.gate()
+        box.scratch["last_gate"] = result.get("data") or {}
         if result.get("data", {}).get("ok"):
             box.run.gate_ok = True
     elif name == "code.delegate":

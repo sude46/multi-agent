@@ -82,6 +82,7 @@ class Box:
     def publish(self, art_id: str, kind: str, title: str, body: object) -> dict:
         if self._grant("artifact.publish") is None:
             return self._denied()
+        self.run.check_ownership(self.agent_id, art_id)
         self.run.check_artifact(art_id, body)
         record = self.run.store.publish(art_id, kind, title, body)
         self.run.sync_artifact(record)
@@ -92,6 +93,7 @@ class Box:
     def patch(self, art_id: str, fields: dict) -> dict:
         if self._grant("artifact.patch") is None:
             return self._denied()
+        self.run.check_ownership(self.agent_id, art_id)
         existing = self.run.store.items.get(art_id)
         if existing is not None and isinstance(existing.get("body"), dict):
             self.run.check_artifact(art_id, {**existing["body"], **fields})

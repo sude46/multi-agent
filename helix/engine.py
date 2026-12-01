@@ -67,6 +67,7 @@ class Engine:
         self.sent_kinds: dict[str, int] = {}
         self.requirements: list[dict] = []
         self.questions: list[dict] = []
+        self.answered_decisions: set[str] = set()
         self.spec: dict | None = None
         self.adr: dict | None = None
         self.pins: list[dict] = []
@@ -179,7 +180,15 @@ class Engine:
         if errors:
             raise ProtocolError("；".join(errors))
         self.sent_kinds[message["kind"]] = self.sent_kinds.get(message["kind"], 0) + 1
+        if kind == "clarify_reply":
+            self.answered_decisions.update(payload.get("decision_ids") or [])
         return message
+
+    def check_ownership(self, agent_id: str, art_id: str) -> None:
+        """工件只能由声明了这项产出的角色发布；没有声明产出的工件不限制。"""
+        producers = set(self.participants.producers_of(art_id))
+        if producers and agent_id not in producers:
+            raise ProtocolError(f"{agent_id} 不产出 {art_id}")
 
     def check_artifact(self, art_id: str, body: object) -> None:
         """工件进卷宗前先校验形状；模型交回的结构不对就把这一拍退回去。"""

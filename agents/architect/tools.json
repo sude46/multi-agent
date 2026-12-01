@@ -2,6 +2,7 @@
   "allow": [
     {"name": "artifact.read"},
     {"name": "artifact.publish"},
+    {"name": "artifact.patch"},
     {"name": "knowledge.search"},
     {"name": "gate.evaluate"}
   ]

@@ -1,0 +1,105 @@
+{
+  "steps": [
+    {
+      "id": "conductor-pin",
+      "agent": "conductor",
+      "action": "pin",
+      "skill": "conduct",
+      "because": "钉上委托书、使命和纪律",
+      "when": {"pinned": false}
+    },
+    {
+      "id": "analyst-answer",
+      "agent": "analyst",
+      "action": "answer",
+      "skill": "answer",
+      "because": "信箱里有请示",
+      "when": {"inbox_kind": "clarify"}
+    },
+    {
+      "id": "analyst-elicit",
+      "agent": "analyst",
+      "action": "elicit",
+      "skill": "elicit",
+      "because": "还没有需求卷宗",
+      "when": {"has_prd": false}
+    },
+    {
+      "id": "architect-revise-critique",
+      "agent": "architect",
+      "action": "revise",
+      "skill": "revise",
+      "because": "门禁退回，修订一次",
+      "when": {"inbox_kind": "critique", "spec_rebuilt": false}
+    },
+    {
+      "id": "architect-clarify",
+      "agent": "architect",
+      "action": "clarify",
+      "skill": "specify",
+      "because": "还有不可逆问题没裁决",
+      "artifact": "prd",
+      "when": {"inbox_kind": "handoff", "has_prd": true, "blocked": true, "clarified": false}
+    },
+    {
+      "id": "architect-specify",
+      "agent": "architect",
+      "action": "specify",
+      "skill": "after_decision",
+      "because": "裁决已经齐，可以写方案",
+      "when": {"inbox_kind": "clarify_reply", "has_prd": true, "blocked": false, "has_spec": false}
+    },
+    {
+      "id": "architect-revise-gate",
+      "agent": "architect",
+      "action": "revise",
+      "skill": "revise",
+      "because": "方案还没通过自己的门禁",
+      "when": {"has_prd": true, "blocked": false, "has_spec": true, "gate_ok": false}
+    },
+    {
+      "id": "verifier-write",
+      "agent": "verifier",
+      "action": "write_tests",
+      "skill": "write_tests",
+      "because": "按方案写测试，先不看代码",
+      "artifact": "spec",
+      "when": {"inbox_kind": "handoff", "gate_ok": true, "tests_written": false}
+    },
+    {
+      "id": "verifier-run",
+      "agent": "verifier",
+      "action": "run_tests",
+      "skill": "run_tests",
+      "because": "代码版本变了，跑测试",
+      "repeat": true,
+      "artifact": "code",
+      "when": {"inbox_kind": "handoff", "code_changed": true}
+    },
+    {
+      "id": "implementer-repair",
+      "agent": "implementer",
+      "action": "repair",
+      "skill": "repair",
+      "because": "复核只回到开发",
+      "when": {"inbox_kind": "critique"}
+    },
+    {
+      "id": "implementer-arbitrated",
+      "agent": "implementer",
+      "action": "repair",
+      "skill": "repair",
+      "because": "仲裁已裁决，按裁决继续",
+      "when": {"inbox_kind": "task"}
+    },
+    {
+      "id": "implementer-draft",
+      "agent": "implementer",
+      "action": "draft",
+      "skill": "draft",
+      "because": "门禁已通过，写初稿",
+      "artifact": "spec",
+      "when": {"inbox_kind": "handoff", "gate_ok": true, "has_code": false}
+    }
+  ]
+}

@@ -4,6 +4,8 @@
   "kinds": ["critique"],
   "goals": [],
   "tools": ["artifact.read", "artifact.publish", "code.write", "knowledge.search"],
+  "consumes": ["spec", "critique"],
+  "produces": ["code"],
   "entry": "implement",
   "release_on_settle": true
 }

@@ -5,6 +5,7 @@
   "voice": "把已确认的句子和还不能猜的口径分开",
   "budget": 9000,
   "fetch_cap": 4500,
+  "order": 20,
   "goal": "没有需求卷宗就自己建立；信箱里有请示就答复；否则空转",
   "tools": ["knowledge.search", "artifact.publish", "artifact.read", "artifact.patch", "decision.record", "stakeholder.ask", "context.pin"]
 }

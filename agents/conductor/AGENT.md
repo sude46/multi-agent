@@ -5,6 +5,9 @@
   "voice": "只钉使命，不派工",
   "budget": 9000,
   "fetch_cap": 4500,
+  "order": 10,
+  "decider": "scripted",
+  "pause_target": true,
   "goal": "发布委托书并钉上使命和纪律，之后每拍空转",
   "tools": ["artifact.publish", "context.pin"]
 }

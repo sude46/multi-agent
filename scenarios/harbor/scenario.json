@@ -1,5 +1,7 @@
 {
   "id": "harbor",
+  "mode": "harbor",
+  "agents": ["conductor", "analyst", "architect", "verifier", "implementer"],
   "name": "港记",
   "english": "Harbor Ledger",
   "tagline": "渔获批次、冷库库容与窗口结算",
@@ -163,5 +165,11 @@
   ],
   "rejected": [
     {"text": "报表要全面", "reason": "没有验收标准，不能当成需求"}
-  ]
+  ],
+  "collaboration": {
+    "level": "L2",
+    "challenge_quota": {"analyst": 1, "architect": 2, "verifier": 2, "implementer": 1},
+    "critique_round_limit": 2,
+    "dispute": {"enabled": true, "arbiter": "human", "rule_fallback": "conductor", "max_attempts": 2}
+  }
 }

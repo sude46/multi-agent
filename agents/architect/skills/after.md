@@ -4,6 +4,8 @@
   "kinds": ["clarify_reply"],
   "goals": [],
   "tools": ["artifact.read", "artifact.publish", "knowledge.search", "gate.evaluate"],
+  "consumes": ["prd"],
+  "produces": ["spec", "adr"],
   "entry": "architect_turn"
 }
 ---

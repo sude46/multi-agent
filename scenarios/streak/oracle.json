@@ -1,0 +1,14 @@
+{
+  "answers": {
+    "Q_weekend": {
+      "decision_id": "D_weekend",
+      "topic": "weekend_bonus",
+      "choice": "double",
+      "label": "周末一天记两分",
+      "rationale": "周末签到更难得，按双倍计入，避免临时改规则。",
+      "confirms": {
+        "R2": "周末一天记两分。"
+      }
+    }
+  }
+}

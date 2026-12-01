@@ -4,6 +4,7 @@
     {"name": "artifact.publish"},
     {"name": "code.write", "path_prefix": "src/"},
     {"name": "code.read", "path_prefix": "src/"},
+    {"name": "code.delegate", "path_prefix": "src/"},
     {"name": "knowledge.search"}
   ]
 }

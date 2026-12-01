@@ -4,6 +4,8 @@
   "kinds": ["task"],
   "goals": ["build"],
   "tools": ["artifact.read", "artifact.publish", "code.write"],
+  "consumes": ["spec"],
+  "produces": ["code"],
   "entry": "implement",
   "release_on_settle": false
 }

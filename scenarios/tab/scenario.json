@@ -1,0 +1,17 @@
+{
+  "id": "tab",
+  "mode": "menu",
+  "agents": ["conductor", "analyst", "architect", "verifier", "implementer"],
+  "name": "分账",
+  "english": "Tab",
+  "tagline": "按份数把账单拆成整数分",
+  "mission": "分账：把一笔整数分的账单按份数拆开。不可逆口径未裁决前，不得在方案或代码里擅自假设。",
+  "lesson": "需求、方案和测试文稿是录好的回复，不是港记模板。开发只把任务交给编码代理。编码代理的两稿也是录好的，还不是当场的大模型。",
+  "max_beats": 12,
+  "collaboration": {
+    "level": "L2",
+    "challenge_quota": {"analyst": 1, "architect": 2, "verifier": 2, "implementer": 1},
+    "critique_round_limit": 2,
+    "dispute": {"enabled": true, "arbiter": "human", "rule_fallback": "conductor", "max_attempts": 2}
+  }
+}

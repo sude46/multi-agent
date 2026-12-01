@@ -1,0 +1,164 @@
+{
+  "steps": [
+    {
+      "id": "conductor-pin",
+      "agent": "conductor",
+      "action": "pin",
+      "skill": "conduct",
+      "executor": "skill",
+      "because": "钉上委托书、使命和纪律",
+      "when": {"pinned": false},
+      "tools": ["artifact.publish", "context.pin"]
+    },
+    {
+      "id": "analyst-prd",
+      "agent": "analyst",
+      "action": "publish_prd",
+      "because": "委托还没有卷宗",
+      "when": {"has_prd": false},
+      "tools": ["artifact.publish"],
+      "title": "分账需求卷宗",
+      "prd": {
+        "summary": "已确认 1 条，待裁决 2 条。",
+        "requirements": [
+          {
+            "id": "R1",
+            "title": "合计等于账单",
+            "anchor": "所有人加起来必须正好等于账单",
+            "statement": "算出每人该付多少分，合计等于账单。",
+            "acceptance": "输出每人金额，单位是分，合计等于总额。",
+            "status": "confirmed",
+            "blocks": [],
+            "policy": ""
+          },
+          {
+            "id": "R2",
+            "title": "少喝的份数",
+            "anchor": "少喝的人份数怎么算",
+            "statement": "少喝的人如何折算份数还没定。",
+            "acceptance": "一旦口径确定，少喝必须按该份数计入，而不是另写一条例外。",
+            "status": "blocked",
+            "blocks": ["Q_light"],
+            "policy": ""
+          },
+          {
+            "id": "R3",
+            "title": "余数归谁",
+            "anchor": "剩下的几分归谁",
+            "statement": "除不尽时剩下的分归谁还没定。",
+            "acceptance": "一旦口径确定，剩余的分有唯一去处，合计仍然等于总额。",
+            "status": "blocked",
+            "blocks": ["Q_rem"],
+            "policy": ""
+          }
+        ],
+        "open_questions": [
+          {
+            "id": "Q_light",
+            "topic": "light_share",
+            "prompt": "少喝算半份还是整份？",
+            "irreversible": true,
+            "blocks": ["R2"],
+            "resolved": false
+          },
+          {
+            "id": "Q_rem",
+            "topic": "remainder",
+            "prompt": "除不尽剩下的分归谁？",
+            "irreversible": true,
+            "blocks": ["R3"],
+            "resolved": false
+          }
+        ],
+        "out_of_scope": [],
+        "rejected": [],
+        "glossary": "份：一个人承担的权重。分：人民币的最小整数单位。",
+        "citations": [],
+        "rev_note": "从委托散文整理，未决口径保持阻塞"
+      }
+    },
+    {
+      "id": "analyst-answer",
+      "agent": "analyst",
+      "action": "answer",
+      "because": "信箱里有请示",
+      "when": {"inbox_kind": "clarify"},
+      "tools": ["stakeholder.ask", "artifact.read", "artifact.patch", "decision.record"]
+    },
+    {
+      "id": "architect-clarify",
+      "agent": "architect",
+      "action": "clarify",
+      "because": "还有不可逆问题没裁决",
+      "when": {"blocked": true},
+      "tools": []
+    },
+    {
+      "id": "architect-specify",
+      "agent": "architect",
+      "action": "specify",
+      "because": "裁决已经齐，可以写方案",
+      "when": {"has_prd": true, "blocked": false, "has_spec": false},
+      "query": "分账",
+      "tools": ["knowledge.search", "artifact.publish", "gate.evaluate"],
+      "spec_title": "分账领域模型",
+      "spec": {
+        "name": "SplitBill",
+        "policies": {
+          "light_share": {"decision_id": "D_light", "choice": "half", "label": "少喝算半份"},
+          "remainder": {"decision_id": "D_rem", "choice": "first_person", "label": "余数归名单里的第一人"}
+        },
+        "mappings": [
+          {"req": "R1", "component": "split_bill", "test": "test_sum_matches_total"},
+          {"req": "R2", "component": "split_bill", "test": "test_light_is_half_share"},
+          {"req": "R3", "component": "split_bill", "test": "test_remainder_to_first"}
+        ],
+        "knowledge_ids": ["splitting"]
+      },
+      "adr": {
+        "title": "余数归第一人，少喝算半份",
+        "decision_ids": ["D_light", "D_rem"],
+        "citation": "splitting",
+        "rejected": [
+          {"pattern": "余数归最后一人", "because": "委托方指定零头由名单第一人承担。"}
+        ],
+        "context": "金额用整数分。半份是最小的份数单位。"
+      }
+    },
+    {
+      "id": "verifier-write",
+      "agent": "verifier",
+      "action": "write_tests",
+      "because": "按方案写测试，先不看代码",
+      "when": {"gate_ok": true, "tests_written": false},
+      "tools": ["knowledge.search", "code.write"],
+      "source": "test_split.py",
+      "path": "tests/test_split.py"
+    },
+    {
+      "id": "verifier-run",
+      "agent": "verifier",
+      "action": "run_tests",
+      "because": "代码版本变了，跑测试",
+      "repeat": true,
+      "when": {"tests_written": true, "code_changed": true},
+      "tools": ["test.run", "artifact.publish"]
+    },
+    {
+      "id": "implementer-repair",
+      "agent": "implementer",
+      "action": "delegate",
+      "because": "复核只回到开发",
+      "when": {"inbox_kind": "critique"},
+      "tools": ["artifact.read", "artifact.publish", "code.delegate"]
+    },
+    {
+      "id": "implementer-draft",
+      "agent": "implementer",
+      "action": "delegate",
+      "because": "门禁已通过，把方案交给编码代理",
+      "when": {"gate_ok": true, "has_code": false},
+      "tools": ["artifact.read", "artifact.publish", "code.delegate"]
+    }
+  ]
+}

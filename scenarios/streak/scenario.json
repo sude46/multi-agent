@@ -1,0 +1,27 @@
+{
+  "id": "streak",
+  "mode": "menu",
+  "agents": ["conductor", "analyst", "architect", "verifier", "implementer", "auditor"],
+  "name": "签到",
+  "english": "Streak",
+  "tagline": "按天累计签到积分，周末口径先请示",
+  "mission": "签到：把一段时间的每日签到折算成总积分。不可逆口径未裁决前，不得在方案或代码里擅自假设。",
+  "lesson": "这个场景没有新增内核代码：参与者来自 agents/ 声明，流程来自 brain.json，代码来自录制稿。稽核员是第六个参与者，只按声明上场。",
+  "max_beats": 16,
+  "tasks": [
+    {
+      "id": "accept-streak",
+      "goal": "代码与验收结果都落盘后才算完成",
+      "requires": ["code", "verification"],
+      "checks": [
+        {"kind": "slice", "id": "verification", "slice": "passed", "message": "验收结果里没有 passed"}
+      ]
+    }
+  ],
+  "collaboration": {
+    "level": "L2",
+    "challenge_quota": {},
+    "critique_round_limit": 2,
+    "dispute": {"enabled": true, "arbiter": "human", "rule_fallback": "conductor", "max_attempts": 2}
+  }
+}

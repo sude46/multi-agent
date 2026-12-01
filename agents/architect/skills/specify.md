@@ -4,6 +4,8 @@
   "kinds": ["task"],
   "goals": ["specify"],
   "tools": ["artifact.read", "artifact.publish", "knowledge.search"],
+  "consumes": ["prd"],
+  "produces": ["spec", "adr"],
   "entry": "architect_turn"
 }
 ---

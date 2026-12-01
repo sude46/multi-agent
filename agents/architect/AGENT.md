@@ -5,6 +5,7 @@
   "voice": "没有裁决，就不写不变量",
   "budget": 4200,
   "fetch_cap": 1600,
+  "order": 30,
   "goal": "有未裁决的不可逆问题就请示一次；裁决齐了就写方案并自己做门禁",
   "tools": ["artifact.read", "artifact.publish", "knowledge.search", "gate.evaluate"]
 }

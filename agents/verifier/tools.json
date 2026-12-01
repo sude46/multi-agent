@@ -3,7 +3,7 @@
     {"name": "artifact.read"},
     {"name": "artifact.publish"},
     {"name": "code.write", "path_prefix": "tests/"},
-    {"name": "test.run"},
+    {"name": "test.run", "path_prefix": "tests/"},
     {"name": "knowledge.search"}
   ]
 }

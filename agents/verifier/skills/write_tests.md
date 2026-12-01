@@ -4,6 +4,7 @@
   "kinds": ["task"],
   "goals": ["write_tests"],
   "tools": ["knowledge.search", "artifact.read", "code.write", "artifact.publish"],
+  "consumes": ["spec"],
   "entry": "write_tests"
 }
 ---

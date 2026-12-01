@@ -4,6 +4,8 @@
   "kinds": ["critique"],
   "goals": [],
   "tools": ["artifact.read", "artifact.publish", "knowledge.search", "gate.evaluate"],
+  "consumes": ["prd", "critique"],
+  "produces": ["spec", "adr"],
   "entry": "architect_turn"
 }
 ---

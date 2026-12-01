@@ -4,6 +4,8 @@
   "kinds": ["handoff"],
   "goals": ["run_tests"],
   "tools": ["artifact.read", "artifact.publish", "test.run"],
+  "consumes": ["code"],
+  "produces": ["verification", "report"],
   "entry": "run_tests"
 }
 ---

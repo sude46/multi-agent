@@ -1,0 +1,24 @@
+{
+  "answers": {
+    "Q_light": {
+      "decision_id": "D_light",
+      "topic": "light_share",
+      "choice": "half",
+      "label": "少喝算半份",
+      "rationale": "少喝的人仍然在座，按半份计入，而不是整份或零份。",
+      "confirms": {
+        "R2": "少喝的份数按半份计入。"
+      }
+    },
+    "Q_rem": {
+      "decision_id": "D_rem",
+      "topic": "remainder",
+      "choice": "first_person",
+      "label": "余数归名单里的第一人",
+      "rationale": "零头要有唯一去处。从名单第一人开始承担，避免每人再争一次。",
+      "confirms": {
+        "R3": "剩余的分全部归名单里的第一人。"
+      }
+    }
+  }
+}

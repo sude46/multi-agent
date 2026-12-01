@@ -1,0 +1,4 @@
+{
+  "draft": {"source": "draft.py", "path": "src/streak.py"},
+  "repair": {"source": "repair.py", "path": "src/streak.py"}
+}

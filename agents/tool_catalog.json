@@ -47,6 +47,12 @@
       "required": ["path", "content"]
     },
     {
+      "name": "code.delegate",
+      "summary": "把方案和失败日志交给编码代理，只接收它交回的 src/ 文件。运行时不替它生成源码。",
+      "required": ["instruction", "spec"],
+      "optional": ["failures", "excerpt"]
+    },
+    {
       "name": "code.read",
       "summary": "读取工作目录里的源码，同样受路径前缀和读取上限约束。",
       "required": ["path"]

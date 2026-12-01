@@ -4,6 +4,7 @@
   "kinds": ["task"],
   "goals": ["elicit"],
   "tools": ["knowledge.search", "artifact.publish", "context.pin"],
+  "produces": ["prd"],
   "entry": "elicit"
 }
 ---

@@ -4,6 +4,7 @@
   "kinds": ["task"],
   "goals": ["pin"],
   "tools": ["artifact.publish", "context.pin"],
+  "produces": ["brief"],
   "entry": "conduct"
 }
 ---

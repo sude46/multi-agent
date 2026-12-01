@@ -1,0 +1,145 @@
+{
+  "steps": [
+    {
+      "id": "conductor-pin",
+      "agent": "conductor",
+      "action": "pin",
+      "skill": "conduct",
+      "executor": "skill",
+      "because": "钉上委托书、使命和纪律",
+      "when": {"pinned": false},
+      "tools": ["artifact.publish", "context.pin"]
+    },
+    {
+      "id": "analyst-prd",
+      "agent": "analyst",
+      "action": "publish_prd",
+      "because": "委托还没有卷宗",
+      "when": {"has_prd": false},
+      "tools": ["artifact.publish"],
+      "title": "签到需求卷宗",
+      "prd": {
+        "summary": "已确认 1 条，待裁决 1 条。",
+        "requirements": [
+          {
+            "id": "R1",
+            "title": "逐日相加",
+            "anchor": "每天合计必须等于逐日相加",
+            "statement": "总积分等于每天得分的总和。",
+            "acceptance": "给定每天的签到记录，总积分等于逐日相加。",
+            "status": "confirmed",
+            "blocks": [],
+            "policy": ""
+          },
+          {
+            "id": "R2",
+            "title": "周末记分",
+            "anchor": "周末记多少分还没说死",
+            "statement": "周末一天记几分还没定。",
+            "acceptance": "一旦口径确定，周末按该分值计入，合计仍然等于逐日相加。",
+            "status": "blocked",
+            "blocks": ["Q_weekend"],
+            "policy": ""
+          }
+        ],
+        "open_questions": [
+          {
+            "id": "Q_weekend",
+            "topic": "weekend_bonus",
+            "prompt": "周末签到记几分？",
+            "irreversible": true,
+            "blocks": ["R2"],
+            "resolved": false
+          }
+        ],
+        "out_of_scope": [],
+        "rejected": [],
+        "glossary": "天：一条签到记录。周末：记录里 weekend 为真的那天。",
+        "citations": [],
+        "rev_note": "从委托散文整理，未决口径保持阻塞"
+      }
+    },
+    {
+      "id": "architect-clarify",
+      "agent": "architect",
+      "action": "clarify",
+      "because": "还有不可逆问题没裁决",
+      "when": {"blocked": true},
+      "tools": []
+    },
+    {
+      "id": "analyst-answer",
+      "agent": "analyst",
+      "action": "answer",
+      "because": "信箱里有请示",
+      "when": {"inbox_kind": "clarify"},
+      "tools": ["stakeholder.ask", "artifact.read", "artifact.patch", "decision.record"]
+    },
+    {
+      "id": "architect-specify",
+      "agent": "architect",
+      "action": "specify",
+      "because": "裁决已经齐，可以写方案",
+      "when": {"has_prd": true, "blocked": false, "has_spec": false},
+      "tools": ["knowledge.search", "artifact.publish", "gate.evaluate"],
+      "spec_title": "签到领域模型",
+      "spec": {
+        "name": "Streak",
+        "policies": {
+          "weekend_bonus": {"decision_id": "D_weekend", "choice": "double", "label": "周末一天记两分"}
+        },
+        "mappings": [
+          {"req": "R1", "component": "streak_points", "test": "test_total_sum"},
+          {"req": "R2", "component": "streak_points", "test": "test_weekend_bonus"}
+        ],
+        "knowledge_ids": ["streak_policy"]
+      },
+      "adr": {
+        "title": "周末双倍",
+        "decision_ids": ["D_weekend"],
+        "citation": "streak_policy",
+        "rejected": [
+          {"pattern": "周末也记一分", "because": "委托方要求周末双倍。"}
+        ],
+        "context": "积分用整数累加，不涉及余数。"
+      }
+    },
+    {
+      "id": "verifier-write",
+      "agent": "verifier",
+      "action": "write_tests",
+      "because": "按方案写测试，先不看代码",
+      "when": {"gate_ok": true, "tests_written": false},
+      "tools": ["knowledge.search", "code.write"],
+      "source": "test_streak.py",
+      "path": "tests/test_streak.py"
+    },
+    {
+      "id": "implementer-draft",
+      "agent": "implementer",
+      "action": "delegate",
+      "because": "门禁已通过，把方案交给编码代理",
+      "when": {"gate_ok": true, "has_code": false},
+      "tools": ["artifact.read", "artifact.publish", "code.delegate"]
+    },
+    {
+      "id": "implementer-repair",
+      "agent": "implementer",
+      "action": "delegate",
+      "because": "复核只回到开发",
+      "when": {"inbox_kind": "critique"},
+      "tools": ["artifact.read", "artifact.publish", "code.delegate"]
+    },
+    {
+      "id": "auditor-run",
+      "agent": "auditor",
+      "action": "run_tests",
+      "because": "代码版本变了，独立跑验收",
+      "repeat": true,
+      "when": {"code_changed": true},
+      "tools": ["test.run", "artifact.publish"],
+      "test_path": "tests/test_streak.py",
+      "report_title": "签到验收报告"
+    }
+  ]
+}

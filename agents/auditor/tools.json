@@ -1,0 +1,7 @@
+{
+  "allow": [
+    {"name": "artifact.read"},
+    {"name": "artifact.publish"},
+    {"name": "test.run", "path_prefix": "tests/"}
+  ]
+}

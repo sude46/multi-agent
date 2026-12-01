@@ -10,7 +10,7 @@ import sys
 
 from helix.coder import CoderError
 from helix.context import Budget, marks
-from helix.gate import evaluate_gate
+from helix.gate import evaluate_gate, evaluate_gate_spec
 from helix.protocol import ProtocolError
 
 
@@ -293,13 +293,25 @@ class Box:
     def gate(self) -> dict:
         if self._grant("gate.evaluate") is None:
             return self._denied()
-        result = evaluate_gate(
-            self.run.requirements,
-            self.run.spec,
-            self.run.adr,
-            self.run.decisions,
-            questions=self.run.questions,
-        )
+        gate_spec = getattr(self.scenario, "gate", None)
+        if gate_spec:
+            result = evaluate_gate_spec(
+                gate_spec,
+                requirements=self.run.requirements,
+                spec=self.run.spec,
+                adr=self.run.adr,
+                decisions=self.run.decisions,
+                questions=self.run.questions,
+                artifacts={record["id"] for record in self.run.store.index()},
+            )
+        else:
+            result = evaluate_gate(
+                self.run.requirements,
+                self.run.spec,
+                self.run.adr,
+                self.run.decisions,
+                questions=self.run.questions,
+            )
         self._note("gate.evaluate", result["ok"], {"ok": result["ok"], "errors": result["errors"]})
         if result["ok"]:
             self.notice(f"门禁通过：{len(self.run.requirements)} 条需求都有组件与测试映射")

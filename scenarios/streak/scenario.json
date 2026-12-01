@@ -2,6 +2,16 @@
   "id": "streak",
   "mode": "menu",
   "agents": ["conductor", "analyst", "architect", "verifier", "implementer", "auditor"],
+  "gate": {
+    "requires": ["prd", "spec", "adr"],
+    "predicates": [
+      "requirements_confirmed",
+      "questions_resolved",
+      "spec_covers_requirements",
+      "spec_covers_decisions",
+      "adr_complete"
+    ]
+  },
   "name": "签到",
   "english": "Streak",
   "tagline": "按天累计签到积分，周末口径先请示",

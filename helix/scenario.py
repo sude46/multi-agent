@@ -38,6 +38,7 @@ class Scenario:
         self.recorded = base / "recorded"
         self.max_beats = int(data.get("max_beats") or 16)
         self.agents = list(data["agents"]) if data.get("agents") else None
+        self.gate = dict(data["gate"]) if data.get("gate") else None
 
     @property
     def record(self) -> list[dict]:

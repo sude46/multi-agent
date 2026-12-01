@@ -2,6 +2,16 @@
   "id": "tab",
   "mode": "menu",
   "agents": ["conductor", "analyst", "architect", "verifier", "implementer"],
+  "gate": {
+    "requires": ["prd", "spec", "adr"],
+    "predicates": [
+      "requirements_confirmed",
+      "questions_resolved",
+      "spec_covers_requirements",
+      "spec_covers_decisions",
+      "adr_complete"
+    ]
+  },
   "name": "分账",
   "english": "Tab",
   "tagline": "按份数把账单拆成整数分",

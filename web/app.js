@@ -52,7 +52,7 @@ function renderLetter() {
       <p>${esc(note)}</p>
       <textarea id="brief" placeholder="只贴委托。不可逆的口径先不要自己定。" ${model.configured ? "" : "disabled"}></textarea>
       <div class="row">
-        <button class="primary" id="start-live" ${model.configured ? "" : "disabled"}>交给五个角色</button>
+        <button class="primary" id="start-live" ${model.configured ? "" : "disabled"}>交给在场角色</button>
         <span class="live-error" id="live-error"></span>
       </div>
     </article>`;
@@ -169,15 +169,17 @@ function render() {
   renderInspector();
 }
 
-const LANES = ["analyst", "architect", "verifier", "implementer"];
+function roster() {
+  return [...(state.agents || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+}
 
 function renderSpine() {
   const seen = new Set(state.stage_log);
   const inboxes = state.inboxes || {};
-  const queue = ["conductor", ...LANES].map((id) => {
-    const waiting = inboxes[id] || [];
+  const queue = roster().map((agent) => {
+    const waiting = inboxes[agent.id] || [];
     const lines = waiting.map((item) => `${esc(state.labels[item.kind] || item.kind)} ${esc(item.intent)}`).join("<br>");
-    return `<div class="who">${esc(who(id))} · ${waiting.length}</div>${lines}`;
+    return `<div class="who">${esc(agent.name || agent.id)} · ${waiting.length}</div>${lines}`;
   }).join("<br>");
   const arb = (state.queue || []).map((item) => `<div class="dispute">待仲裁 ${esc(item.dispute_id)} · ${esc(item.summary)}</div>`).join("");
   $("spine").innerHTML = state.stages.map((item) => {
@@ -192,15 +194,15 @@ function renderTranscript() {
   if ((state.pending || []).length) bits.push(renderPending());
   for (const beat of state.beats || []) {
     const lanes = Object.fromEntries(beat.lanes.map((lane) => [lane.agent, lane]));
-    const together = lanes.verifier && lanes.implementer
-      && lanes.verifier.action !== "idle" && lanes.implementer.action !== "idle";
-    const conductor = lanes.conductor;
-    const cards = LANES.map((id) => {
+    const activeCount = beat.lanes.filter((lane) => lane.action !== "idle").length;
+    const together = activeCount > 1;
+    const cards = roster().map((agent) => {
+      const id = agent.id;
       const lane = lanes[id];
       if (!lane) return "";
       const active = lane.action !== "idle";
       const title = lane.action === "idle" ? "空转" : lane.action === "refused" ? "拒绝" : lane.action;
-      const cls = [active ? "act" : "idle", together && active && (id === "verifier" || id === "implementer") ? "together" : "", lane.focus === selected ? "selected" : ""].filter(Boolean).join(" ");
+      const cls = [active ? "act" : "idle", together && active ? "together" : "", lane.focus === selected ? "selected" : ""].filter(Boolean).join(" ");
       return `<article class="lane ${cls}" data-id="${esc(lane.focus || "")}">
         <span class="who">${esc(who(id))}</span>
         <strong>第 ${beat.beat} 拍 · ${esc(title)}</strong>
@@ -210,10 +212,10 @@ function renderTranscript() {
       </article>`;
     }).join("");
     const trigger = beat.trigger
-      ? ` · 由 ${esc(who(beat.trigger.agent))} 的${esc(state.labels[beat.trigger.kind] || beat.trigger.kind)}触发`
+      ? `由 ${esc(who(beat.trigger.agent))} 的${esc(state.labels[beat.trigger.kind] || beat.trigger.kind)}触发`
       : "";
     bits.push(`<section class="beat">
-      <div class="beat-head"><h2>第 ${beat.beat} 拍</h2><span>${conductor ? esc(who("conductor")) + " · " + esc(conductor.action === "idle" ? conductor.because : conductor.action) : ""}${trigger}</span></div>
+      <div class="beat-head"><h2>第 ${beat.beat} 拍</h2><span>${trigger}</span></div>
       <div class="lanes">${cards}</div>
     </section>`);
   }
@@ -245,11 +247,12 @@ function renderInspector() {
   const tabs = [
     ["pack", "本回合"],
     ["arts", "卷宗"],
+    ["tasks", "任务"],
     ["roles", "角色"],
     ["arb", "仲裁"],
   ];
   const item = currentItem();
-  const body = tab === "pack" ? renderPack(item) : tab === "arts" ? renderArts() : tab === "arb" ? renderArbitration() : renderRoles();
+  const body = tab === "pack" ? renderPack(item) : tab === "arts" ? renderArts() : tab === "tasks" ? renderTasks() : tab === "arb" ? renderArbitration() : renderRoles();
   $("inspector").innerHTML = `
     <div class="tabs">${tabs.map(([id, label]) => `<button class="${tab === id ? "on" : ""}" data-tab="${id}">${label}</button>`).join("")}</div>
     <div class="panel">${body}</div>`;
@@ -356,18 +359,40 @@ function renderArts() {
   }).join("") || "<p>卷宗还是空的。</p>";
 }
 
-function renderRoles() {
-  return meta.agents.map((agent) => `
+function renderTasks() {
+  const tasks = state.tasks || [];
+  const gate = state.gate;
+  const gateBlock = gate
+    ? `<h3>门禁</h3><p class="meta">需要工件：${esc((gate.requires || []).join("、") || "无")}</p>${(gate.predicates || []).map((name) => `<div class="tool">${esc(name)}</div>`).join("")}`
+    : "<h3>门禁</h3><p>这个场景没有声明门禁，走内核默认回退。</p>";
+  const list = tasks.map((task) => `
     <article class="agent-card">
-      <h3>${esc(agent.name)}</h3>
-      <p>${esc(agent.voice)}</p>
-      <p class="meta">额度 ${agent.budget} · 单次读取 ${agent.fetch_cap}</p>
-      ${agent.tools.map((tool) => `<div class="tool">${esc(tool.name)}${tool.path_prefix ? " · " + esc(tool.path_prefix) : ""}</div>`).join("")}
-      <details><summary>AGENT.md</summary><pre>${esc(agent.agent_md)}</pre></details>
-      ${agent.skills.map((skill) => `<details><summary>技能 ${esc(skill.id)}</summary><pre>${esc(skill.body)}</pre></details>`).join("")}
-      ${agent.knowledge.map((doc) => `<details><summary>知识 ${esc(doc.title)}</summary><pre>${esc(doc.body)}</pre></details>`).join("")}
-      ${agent.private_resource ? `<details><summary>${esc(agent.private_resource.title)}</summary><p>${esc(agent.private_resource.note)}</p><pre>${esc(JSON.stringify(agent.private_resource.body, null, 2))}</pre></details>` : ""}
+      <h3>${esc(task.id)}</h3>
+      <p>${esc(task.goal || "")}</p>
+      <p class="meta">需要工件：${esc((task.requires || []).join("、") || "无")}</p>
+      ${(task.checks || []).map((check) => `<div class="tool">${esc(check.kind)} · ${esc(check.id || "")}${check.slice ? " · " + esc(check.slice) : ""}</div>`).join("")}
     </article>`).join("");
+  return `<h3>任务包 ${tasks.length}</h3>${list || "<p>这个场景没有声明任务包。</p>"}${gateBlock}`;
+}
+
+function renderRoles() {
+  const details = new Map((meta.agents || []).map((agent) => [agent.id, agent]));
+  return roster().map((agent) => {
+    const full = details.get(agent.id) || {};
+    const tools = full.tools || [];
+    const skills = full.skills || [];
+    const knowledge = full.knowledge || [];
+    return `<article class="agent-card">
+      <h3>${esc(agent.name || full.name || agent.id)}</h3>
+      <p>${esc(agent.voice || full.voice || "")}</p>
+      <p class="meta">第 ${agent.order} 位 · ${esc(agent.decider)}${agent.pause_target ? " · 可暂停" : ""} · 额度 ${agent.budget} · 单次读取 ${agent.fetch_cap}</p>
+      ${tools.map((tool) => `<div class="tool">${esc(tool.name)}${tool.path_prefix ? " · " + esc(tool.path_prefix) : ""}</div>`).join("")}
+      ${full.agent_md ? `<details><summary>AGENT.md</summary><pre>${esc(full.agent_md)}</pre></details>` : ""}
+      ${skills.map((skill) => `<details><summary>技能 ${esc(skill.id)}</summary><pre>${esc(skill.body)}</pre></details>`).join("")}
+      ${knowledge.map((doc) => `<details><summary>知识 ${esc(doc.title)}</summary><pre>${esc(doc.body)}</pre></details>`).join("")}
+      ${full.private_resource ? `<details><summary>${esc(full.private_resource.title)}</summary><p>${esc(full.private_resource.note)}</p><pre>${esc(JSON.stringify(full.private_resource.body, null, 2))}</pre></details>` : ""}
+    </article>`;
+  }).join("") || "<p>这个场景没有参战角色。</p>";
 }
 
 boot();

@@ -47,3 +47,4 @@ def test_scenarios_declare_their_own_gate(tmp_path):
         engine = Engine.start(name, workdir=tmp_path / name)
         assert engine.scenario.gate is not None
         assert engine.scenario.gate["requires"] == ["prd", "spec", "adr"]
+        assert engine.public_state()["gate"]["requires"] == ["prd", "spec", "adr"]

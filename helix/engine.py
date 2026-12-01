@@ -329,6 +329,7 @@ class Engine:
                 for agent in self.harness.agents.values()
             ],
             "tasks": self.tasks,
+            "gate": self.scenario.gate,
             "labels": KIND_LABELS,
             "pending": _pending(self),
         }

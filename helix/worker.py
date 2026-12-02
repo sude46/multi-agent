@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from helix import persistence
+from helix import logs, persistence
 from helix.engine import Engine
 
 TERMINAL = ("accepted", "failed")
@@ -39,6 +39,7 @@ class RunQueue:
         engine.status = "queued"
         engine.reason = ""
         engine.save()
+        logs.event("queue.submit", run=engine.id, status=engine.status)
         self._start()
         with self._guard:
             self._active += 1
@@ -74,12 +75,16 @@ class RunQueue:
             engine.status = "running"
             engine.reason = ""
             engine.save()
+            logs.event("queue.start", run=engine.id)
             try:
                 engine.play()
             except Exception as exc:  # 后台异常不能带走整个 worker
                 engine.status = "failed"
                 engine.reason = f"后台推进失败：{exc}"
                 engine.save()
+                logs.event("queue.error", run=engine.id, error=str(exc))
+            else:
+                logs.event("queue.finish", run=engine.id, status=engine.status, beats=engine.beat_no)
 
     def wait_idle(self, timeout: float = 60.0) -> bool:
         deadline = time.monotonic() + timeout
@@ -90,6 +95,14 @@ class RunQueue:
                     return False
                 self._idle.wait(remaining)
             return True
+
+    def stats(self) -> dict:
+        with self._guard:
+            return {
+                "active": self._active,
+                "queued": self._queue.qsize(),
+                "worker": bool(self._thread and self._thread.is_alive()),
+            }
 
     def recover(self, workspace: Path) -> list[Engine]:
         """服务启动时把 queued / running 的残留运行重新排进队列。"""

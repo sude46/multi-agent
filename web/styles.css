@@ -204,3 +204,25 @@ summary { cursor: pointer; color: var(--brass); }
   .top { flex-wrap: wrap; }
   .lanes { grid-template-columns: 1fr 1fr; }
 }
+
+.ghost { border-color: rgba(215, 181, 106, 0.4); color: var(--muted); padding: 6px 10px; font-size: 12px; }
+.auth {
+  position: fixed; inset: 0; z-index: 50; display: grid; place-items: center;
+  background: rgba(8, 12, 10, 0.82); backdrop-filter: blur(3px);
+}
+.auth[hidden] { display: none; }
+.auth-card {
+  width: min(380px, 92vw); background: var(--paper); color: var(--ink);
+  padding: 30px 32px; display: grid; gap: 10px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45); font-family: var(--serif);
+}
+.auth-card h2 { margin: 0; font-weight: 500; font-size: 30px; }
+.auth-card p { margin: 0 0 4px; color: #5b5348; font-size: 13px; line-height: 1.6; }
+.auth-card code { font-family: var(--mono); font-size: 12px; }
+.auth-card input {
+  width: 100%; padding: 10px 12px; border: 1px solid var(--paper-edge);
+  background: #fffaf0; color: var(--ink); font: inherit;
+}
+.auth-card .row { display: flex; gap: 8px; margin-top: 4px; }
+.auth-card button { font-family: var(--sans); }
+.auth-error { color: var(--stamp) !important; min-height: 1.2em; margin: 0 !important; }

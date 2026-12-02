@@ -2,11 +2,12 @@
 
 > 严格多 Agent 的研发运行时：角色、上场顺序、工具权限和工件能力都由 `agents/` 下的声明决定；角色之间只走 A2A/1 信封，移交按 `consumes` 路由，冲突按场景配置进仲裁。
 
-`Python 3.13` · `FastAPI` · `pytest 107 passed` · 调度台无前端构建
+`Python 3.13` · `FastAPI` · `pytest 111 passed` · 调度台无前端构建
 
 - **声明式角色**：加一个参与者只需要 `agents/<id>/` 下的 AGENT.md、tools.json 和技能。
 - **两种推进**：录制场景离线可复现；新委托走真模型，每拍自己选动作。
 - **可续跑**：每场 `workspace/<run>/run.db` 保存完整状态，`helix resume <run_id>` 从库里恢复。
+- **有登录**：账号密码 + HS256 JWT，调度台和 `/api/*` 默认要登录。
 - **有治理和评测**：门禁、验收、仲裁、预算、外部断言都在同一条内核上跑。
 
 ---
@@ -19,8 +20,8 @@
 flowchart TB
     subgraph Entry["入口"]
         CLI["CLI<br/>run · live · eval · graph · dispute"]
-        API["FastAPI<br/>serve :8765"]
-        WEB["调度台<br/>web/ 原生 JS"]
+        API["FastAPI<br/>JWT 鉴权<br/>serve :8765"]
+        WEB["调度台<br/>登录 + 原生 JS"]
     end
 
     subgraph Kernel["Helix 内核（单进程）"]
@@ -118,7 +119,7 @@ sequenceDiagram
 ### 目录
 
 ```text
-helix/            内核：engine, scheduler, policies, bus, protocol, gate, artifacts, persistence, arbiter
+helix/            内核：engine, scheduler, policies, bus, protocol, gate, artifacts, persistence, auth, arbiter
 agents/           角色声明：AGENT.md + tools.json + skills/ + knowledge/
 scenarios/        录制场景：harbor, tab, streak, dispute
 evals/            固定委托 + 外部断言
@@ -133,7 +134,7 @@ workspace/        运行快照与评测明细（gitignore）
 
 ```bash
 py -3 -m pip install -r requirements.txt
-py -3 -m pytest                     # 107 passed
+py -3 -m pytest                     # 111 passed
 
 py -3 -m helix run                  # 港记，录制步骤
 py -3 -m helix run --scenario tab   # 分账
@@ -143,6 +144,8 @@ py -3 -m helix dispute              # 冲突 → 裁决 → 修复 → 验收
 py -3 -m helix resume cli-harbor    # 从 run.db 续跑
 py -3 -m helix serve                # 调度台 http://127.0.0.1:8765
 ```
+
+调度台第一次打开先注册；账号存在 `workspace/helix.db`，不会进 Git。
 
 接真实模型（PowerShell）：
 
@@ -167,7 +170,7 @@ py -3 -m helix live --brief "写一个 greet(name)，返回「你好，」加名
 | `helix live` | 是 | 新委托，模型每拍自己选一个动作 |
 | `helix eval` | 是 | 重复跑固定委托，记录过程结果和外部断言 |
 | `helix resume` | 视状态 | 从 `run.db` 恢复一场运行，默认继续跑到验收 |
-| `helix serve` | 视委托 | 本地调度台，单用户控制台 |
+| `helix serve` | 视委托 | 本地调度台，需要登录 |
 | `helix runs` | 否 | 列出已落盘的运行 |
 
 录制场景不是“假装自主”：它们证明机制可复现。真模型路径验证“在权限和协议约束下能不能收敛”。
@@ -281,9 +284,33 @@ py -3 -m helix runs
 
 ---
 
+## 鉴权
+
+调度台和 `/api/*` 默认要登录；`/`、`/styles.css`、`/app.js` 和 `/api/auth/*` 公开。
+
+```bash
+curl -X POST http://127.0.0.1:8765/api/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"username":"alice","password":"secret123"}'
+
+curl -X POST http://127.0.0.1:8765/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"alice","password":"secret123"}'
+
+curl -H "Authorization: Bearer <token>" http://127.0.0.1:8765/api/meta
+```
+
+- 密码：PBKDF2-HMAC-SHA256，随机盐，12 万轮；数据库里不存明文。
+- 令牌：HS256 JWT，默认 24 小时；密钥优先读 `HELIX_JWT_SECRET`，没配就生成 `workspace/.jwt_secret`。
+- 账号库：`workspace/helix.db`，可用 `HELIX_AUTH_DB` 改路径。
+- 注册是开放的：还没有邀请码、角色和关闭注册的开关；也没有刷新令牌和撤销列表。
+- 账号只做登录，不做运行隔离：所有登录用户看到同一批 `run.db`，也没有多租户配额。
+
+---
+
 ## 边界
 
-- 单进程：没有鉴权、多租户、并发控制和任务队列；SQLite 只负责单机续跑。
+- 单进程：有账号密码 + JWT；没有多租户配额、并发控制和任务队列，SQLite 只负责单机续跑。
 - `run.db` 保存拍收尾的完整状态，进程崩溃后从上一拍恢复；LangGraph 的 `MemorySaver` 仍只在进程内有效。
 - 工具没有沙箱：`code.write` 只做路径前缀检查；外部编码代理是带工作目录和 120 秒超时的 `subprocess`，没有环境变量清洗和输出上限，也不是容器隔离。
 - 没有 Docker、CI、监控和成本统计。

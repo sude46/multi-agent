@@ -16,8 +16,23 @@
       </div>
     </div>
     <div class="top-meta" id="runmeta">港记还没有开场</div>
+    <button id="logout" class="ghost" hidden>退出</button>
     <div class="actions" id="actions"></div>
   </header>
+  <div id="auth" class="auth" hidden>
+    <form class="auth-card" id="auth-form">
+      <div class="kicker">弦枢 · 调度台</div>
+      <h2>登录</h2>
+      <p>第一次来直接注册。账号只存在本机 <code>workspace/helix.db</code>。</p>
+      <input id="auth-user" autocomplete="username" placeholder="用户名" required />
+      <input id="auth-pass" type="password" autocomplete="current-password" placeholder="密码（至少 6 位）" required />
+      <div class="row">
+        <button class="primary" type="submit">登录</button>
+        <button type="button" id="auth-register">注册</button>
+      </div>
+      <p class="auth-error" id="auth-error"></p>
+    </form>
+  </div>
   <div id="letter"></div>
   <main id="board" hidden>
     <aside id="spine"></aside>

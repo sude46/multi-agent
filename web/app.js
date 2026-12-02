@@ -5,13 +5,44 @@ let selected = null;
 let tab = "pack";
 let busy = false;
 let playing = false;
+let token = localStorage.getItem("helix_token") || "";
 
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 }[ch]));
 
+function showAuth(message = "") {
+  $("auth").hidden = false;
+  $("auth-error").textContent = message;
+}
+
+function hideAuth() {
+  $("auth").hidden = true;
+}
+
+async function api(path, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const response = await fetch(path, { ...options, headers });
+  if (response.status === 401) {
+    token = "";
+    localStorage.removeItem("helix_token");
+    state = null;
+    showAuth("登录已过期，请重新登录");
+  }
+  return response;
+}
+
 async function boot() {
-  meta = await (await fetch("/api/meta")).json();
+  if (!token) { showAuth(); return; }
+  const response = await api("/api/meta");
+  if (!response.ok) {
+    if (response.status !== 401) showAuth("读取场景失败，请重新登录");
+    return;
+  }
+  meta = await response.json();
+  hideAuth();
+  $("logout").hidden = false;
   renderLetter();
   renderActions();
 }
@@ -62,8 +93,10 @@ function renderLetter() {
 async function startRun() {
   busy = true;
   renderActions();
-  state = await (await fetch("/api/runs", { method: "POST" })).json();
+  const response = await api("/api/runs", { method: "POST" });
   busy = false;
+  if (!response.ok) { renderActions(); return; }
+  state = await response.json();
   $("letter").hidden = true;
   $("board").hidden = false;
   render();
@@ -73,7 +106,7 @@ async function startLive() {
   const brief = $("brief")?.value.trim();
   if (!brief || busy) return;
   busy = true;
-  const response = await fetch("/api/runs", {
+  const response = await api("/api/runs", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ brief }),
@@ -95,7 +128,9 @@ async function stepOnce() {
   if (!state || busy) return;
   busy = true;
   renderActions();
-  const next = await (await fetch(`/api/runs/${state.id}/step`, { method: "POST" })).json();
+  const response = await api(`/api/runs/${state.id}/step`, { method: "POST" });
+  if (!response.ok) { busy = false; renderActions(); return null; }
+  const next = await response.json();
   state = next;
   if (next.handled_id) selected = next.handled_id;
   busy = false;
@@ -140,7 +175,7 @@ async function sendReply(form) {
     return;
   }
   busy = true;
-  const response = await fetch(`/api/runs/${state.id}/reply`, {
+  const response = await api(`/api/runs/${state.id}/reply`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -299,7 +334,7 @@ async function togglePause(agentId) {
   if (!state || busy) return;
   const paused = !(state.paused_agents || []).includes(agentId);
   busy = true;
-  const response = await fetch(`/api/runs/${state.id}/pause`, {
+  const response = await api(`/api/runs/${state.id}/pause`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ agent_id: agentId, paused }),
@@ -320,7 +355,7 @@ async function sendArbitrate(form) {
     return;
   }
   busy = true;
-  const response = await fetch(`/api/runs/${state.id}/arbitrate`, {
+  const response = await api(`/api/runs/${state.id}/arbitrate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -419,5 +454,44 @@ function renderRoles() {
     </article>`;
   }).join("") || "<p>这个场景没有参战角色。</p>";
 }
+
+async function submitAuth(mode) {
+  const username = $("auth-user").value.trim();
+  const password = $("auth-pass").value;
+  const error = $("auth-error");
+  error.textContent = "";
+  const response = await fetch(`/api/auth/${mode}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+  });
+  let payload = {};
+  try { payload = await response.json(); } catch {}
+  if (!response.ok) {
+    error.textContent = payload.detail || "登录失败";
+    return;
+  }
+  token = payload.token;
+  localStorage.setItem("helix_token", token);
+  $("auth-pass").value = "";
+  hideAuth();
+  $("logout").hidden = false;
+  await boot();
+}
+
+$("auth-form")?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  submitAuth("login");
+});
+$("auth-register")?.addEventListener("click", () => submitAuth("register"));
+$("logout")?.addEventListener("click", () => {
+  token = "";
+  localStorage.removeItem("helix_token");
+  state = null;
+  $("board").hidden = true;
+  $("letter").hidden = false;
+  $("logout").hidden = true;
+  showAuth();
+});
 
 boot();

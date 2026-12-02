@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import Body, FastAPI, HTTPException
+from fastapi import Body, Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 
 from helix.arbiter import resolve as resolve_dispute
@@ -10,7 +10,7 @@ from helix.engine import STAGES, Engine
 from helix.harness import load_harness
 from helix.model_client import MISSING, OpenAIClient, model_status
 from helix.live import answer_live
-from helix import persistence
+from helix import auth, persistence
 from helix.protocol import KIND_LABELS
 from helix.scenario import ROOT, load_scenario
 from helix.skillbook import REGISTRY
@@ -33,6 +33,33 @@ def _engine(run_id: str) -> Engine:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     RUNS[run_id] = engine
     return engine
+
+
+def current_user(authorization: str | None = Header(default=None)) -> dict:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="需要登录")
+    user = auth.user_from_token(authorization.split(" ", 1)[1].strip())
+    if user is None:
+        raise HTTPException(status_code=401, detail="登录已过期，请重新登录")
+    return user
+
+
+@app.post("/api/auth/register")
+def register(body: dict = Body()) -> dict:
+    try:
+        user = auth.register(str(body.get("username") or ""), str(body.get("password") or ""))
+    except ValueError as exc:
+        status = 409 if "已存在" in str(exc) else 400
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    return {"token": auth.issue_token(user), "user": user}
+
+
+@app.post("/api/auth/login")
+def login(body: dict = Body()) -> dict:
+    user = auth.authenticate(str(body.get("username") or ""), str(body.get("password") or ""))
+    if user is None:
+        raise HTTPException(status_code=401, detail="用户名或密码不对")
+    return {"token": auth.issue_token(user), "user": user}
 
 
 def _meta() -> dict:
@@ -62,12 +89,12 @@ def _meta() -> dict:
     }
 
 
-@app.get("/api/meta")
+@app.get("/api/meta", dependencies=[Depends(current_user)])
 def meta() -> dict:
     return _meta()
 
 
-@app.post("/api/runs")
+@app.post("/api/runs", dependencies=[Depends(current_user)])
 def create_run(body: dict | None = Body(default=None)) -> dict:
     body = body or {}
     brief = body.get("brief")
@@ -85,22 +112,22 @@ def create_run(body: dict | None = Body(default=None)) -> dict:
     return {**engine.public_state(), "stepped": False}
 
 
-@app.get("/api/runs")
+@app.get("/api/runs", dependencies=[Depends(current_user)])
 def list_runs() -> dict:
     return {"runs": persistence.list_summaries(ROOT / "workspace")}
 
 
-@app.get("/api/runs/{run_id}")
+@app.get("/api/runs/{run_id}", dependencies=[Depends(current_user)])
 def get_run(run_id: str) -> dict:
     return _engine(run_id).public_state()
 
 
-@app.post("/api/runs/{run_id}/step")
+@app.post("/api/runs/{run_id}/step", dependencies=[Depends(current_user)])
 def step_run(run_id: str) -> dict:
     return _engine(run_id).step()
 
 
-@app.post("/api/runs/{run_id}/reply")
+@app.post("/api/runs/{run_id}/reply", dependencies=[Depends(current_user)])
 def reply_run(run_id: str, body: dict = Body()) -> dict:
     engine = _engine(run_id)
     try:
@@ -117,7 +144,7 @@ def reply_run(run_id: str, body: dict = Body()) -> dict:
     return engine.public_state()
 
 
-@app.post("/api/runs/{run_id}/pause")
+@app.post("/api/runs/{run_id}/pause", dependencies=[Depends(current_user)])
 def pause_run(run_id: str, body: dict = Body()) -> dict:
     engine = _engine(run_id)
     agent_id = str(body.get("agent_id") or "")
@@ -129,7 +156,7 @@ def pause_run(run_id: str, body: dict = Body()) -> dict:
     return engine.public_state()
 
 
-@app.post("/api/runs/{run_id}/arbitrate")
+@app.post("/api/runs/{run_id}/arbitrate", dependencies=[Depends(current_user)])
 def arbitrate_run(run_id: str, body: dict = Body()) -> dict:
     engine = _engine(run_id)
     try:

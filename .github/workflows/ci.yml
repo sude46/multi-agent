@@ -1,0 +1,33 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run tests
+        run: pytest -q
+
+      - name: Build image
+        run: docker build -t helix:ci .
+
+      - name: Save image
+        run: docker save helix:ci -o helix-image.tar
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: helix-image
+          path: helix-image.tar
+          retention-days: 7

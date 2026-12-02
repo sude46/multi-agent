@@ -1,0 +1,51 @@
+services:
+  app:
+    build: .
+    environment:
+      HELIX_MODEL_BASE_URL: ${HELIX_MODEL_BASE_URL:-}
+      HELIX_MODEL_API_KEY: ${HELIX_MODEL_API_KEY:-}
+      HELIX_MODEL_NAME: ${HELIX_MODEL_NAME:-}
+      HELIX_JWT_SECRET: ${HELIX_JWT_SECRET:-}
+      HELIX_LOG_LEVEL: ${HELIX_LOG_LEVEL:-INFO}
+    volumes:
+      - helix-workspace:/app/workspace
+    expose:
+      - "8765"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    depends_on:
+      - app
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    restart: unless-stopped
+
+volumes:
+  helix-workspace:
+  caddy-data:
+  caddy-config:
+  prometheus-data:

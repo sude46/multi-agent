@@ -11,6 +11,7 @@
 - **有队列**：单 worker 串行推进，每场一把锁；可以提交后立即返回，前端轮询状态。
 - **有沙箱**：代码写入限制在运行目录，测试和编码代理走受控子进程，带超时、环境清洗和输出上限。
 - **有监控**：模型调用有限重试，`/metrics` 输出令牌、耗时、成本和重试，`/healthz` 给存活状态。
+- **可部署**：Dockerfile、Compose（Caddy TLS + Prometheus）和 GitHub Actions，镜像构建产物进 CI artifact。
 - **有治理和评测**：门禁、验收、仲裁、预算、外部断言都在同一条内核上跑。
 
 ---
@@ -134,6 +135,7 @@ scenarios/        录制场景：harbor, tab, streak, dispute
 evals/            固定委托 + 外部断言
 web/              调度台（原生 HTML/CSS/JS，无构建）
 tests/            pytest
+deploy/           Caddyfile、Prometheus 配置
 workspace/        运行快照与评测明细（gitignore）
 ```
 
@@ -348,12 +350,35 @@ curl -H "Authorization: Bearer <token>" http://127.0.0.1:8765/api/meta
 
 ---
 
+## Docker 部署
+
+先准备 `.env`（Compose 会自动读取它做变量替换，不会把密钥打进镜像）：
+
+```bash
+cp .env.example .env
+# 填 HELIX_MODEL_BASE_URL / HELIX_MODEL_API_KEY / HELIX_MODEL_NAME
+docker compose up --build -d
+```
+
+- 调度台：`https://localhost`。Caddy 用 `tls internal` 生成本地 CA，浏览器首次会提示不受信任；生产换成真实域名和证书。
+- Prometheus：`http://localhost:9090`，抓取 `app:8765/metrics`，数据在 `prometheus-data` 卷里。
+- 运行数据：`helix-workspace` 卷，容器重建不丢 `run.db` 和账号库。
+- 日志：`docker compose logs -f app`，一行一个 JSON。
+- 停止：`docker compose down`；要连数据一起删用 `docker compose down -v`。
+
+应用在容器内监听 `0.0.0.0:8765`，只对 Compose 网络暴露；公网入口是 Caddy 的 80/443。
+
+CI 在 [.github/workflows/ci.yml](.github/workflows/ci.yml)：安装依赖、跑 `pytest`、构建 `helix:ci` 镜像，并把 `docker save` 的镜像包上传成 artifact。
+
+---
+
 ## 边界
 
 - 单进程单 worker：有账号密码 + JWT、内存队列和每 run 锁；没有多租户配额、分布式 worker 和跨进程锁。
 - `run.db` 保存拍收尾的完整状态，进程崩溃后从上一拍恢复；LangGraph 的 `MemorySaver` 仍只在进程内有效。
 - 有受控子进程沙箱：cwd 限制、超时、环境白名单、输出上限；但不是容器隔离。
-- 没有 Docker 和 CI；指标是进程内计数，没有告警、持久化和多实例聚合。
+- 有 Docker/Compose/CI；指标是进程内计数，Prometheus 负责持久化，但没有告警、多实例聚合和自动伸缩。
+- 还没有多租户运行隔离、配额和 API 限流；所有登录用户看到同一批运行。
 - 不是通用 SWE Agent：真模型只在四类小样本委托上验证过，失败轮次仍存在。
 
 ---

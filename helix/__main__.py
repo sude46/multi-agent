@@ -301,7 +301,7 @@ def run_dispute(
     return 0 if state["status"] == "accepted" else 1
 
 
-def serve(port: int) -> None:
+def serve(port: int, host: str = "127.0.0.1") -> None:
     import uvicorn
 
     from helix import logs
@@ -312,7 +312,7 @@ def serve(port: int) -> None:
     logs.configure()
     for engine in run_queue.recover(ROOT / "workspace"):
         RUNS[engine.id] = engine
-    uvicorn.run("helix.server:app", host="127.0.0.1", port=port, reload=False)
+    uvicorn.run("helix.server:app", host=host, port=port, reload=False)
 
 
 def doctor() -> int:
@@ -349,6 +349,7 @@ def main() -> None:
     eval_parser.add_argument("--relaxed", action="store_true", help="关闭工件归属与重复动作约束")
     serve_parser = sub.add_parser("serve", help="打开调度台")
     serve_parser.add_argument("--port", type=int, default=8765)
+    serve_parser.add_argument("--host", default="127.0.0.1", help="监听地址；容器里用 0.0.0.0")
     dispute_parser = sub.add_parser("dispute", help="跑一场冲突并人工裁决")
     dispute_parser.add_argument("--scenario", default="dispute")
     dispute_parser.add_argument("--choice", default="按测试口径修复")
@@ -383,7 +384,7 @@ def main() -> None:
         raise SystemExit(run_dispute(args.scenario, args.choice, args.label, args.rationale))
     if args.command == "doctor":
         raise SystemExit(doctor())
-    serve(args.port)
+    serve(args.port, args.host)
 
 
 if __name__ == "__main__":

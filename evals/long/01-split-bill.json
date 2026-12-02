@@ -1,9 +1,24 @@
 {
+  "oracle": {
+    "call": "split_bill",
+    "cases": [
+      {"label": "余数给第一个人", "args": [1000, 3], "returns": [334, 333, 333]},
+      {"label": "人数为1", "args": [1000, 1], "returns": [1000]},
+      {"label": "金额为0", "args": [0, 3], "returns": [0, 0, 0]},
+      {"label": "整除", "args": [2, 2], "returns": [1, 1]},
+      {"label": "两人余一", "args": [3, 2], "returns": [2, 1]},
+      {"label": "人数为0", "args": [100, 0], "expect_error": true},
+      {"label": "金额为负", "args": [-1, 2], "expect_error": true},
+      {"label": "非整数金额", "args": [10.5, 2], "expect_error": true},
+      {"label": "非整数人数", "args": [10, 2.5], "expect_error": true}
+    ]
+  },
   "expect": {
     "status": "accepted",
     "no_clarify": true,
     "min_reads": 1,
     "max_read_marks": 1600,
-    "max_beats": 16
+    "max_beats": 16,
+    "oracle": true
   }
 }

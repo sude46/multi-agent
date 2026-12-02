@@ -2,11 +2,21 @@
   "faults": {
     "test_run_failures": 1
   },
+  "oracle": {
+    "call": "is_even",
+    "cases": [
+      {"label": "偶数", "args": [2], "returns": true},
+      {"label": "奇数", "args": [3], "returns": false},
+      {"label": "负偶数", "args": [-2], "returns": true},
+      {"label": "零", "args": [0], "returns": true}
+    ]
+  },
   "expect": {
     "status": "accepted",
     "no_clarify": true,
     "min_critiques": 1,
     "min_test_runs": 2,
-    "max_beats": 16
+    "max_beats": 16,
+    "oracle": true
   }
 }

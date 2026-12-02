@@ -32,7 +32,7 @@ py -3 -m helix dispute              # 冲突 + 人工裁决
 py -3 -m helix serve                # 调度台 http://127.0.0.1:8765
 ```
 
-当前测试：**93 passed**。
+当前测试：**98 passed**。
 
 接真实模型（Windows PowerShell）：
 
@@ -196,9 +196,23 @@ py -3 -m helix eval --suite evals/basic --runs 2 --max-beats 16 --relaxed
 
 `--relaxed` 关闭工件归属、重复动作退回、检索上限和答复去重，用来做对照；门禁和工具名单仍然保留。
 
-每条用例重复 `--runs` 次，记录状态、拍数、耗时，以及请示（问）、复核（修）、工件读取（读）的次数。`accepted` 算通过；遇到请示记 `blocked`；没配模型记 `no_model`。明细写到 `workspace/evals/<时间>.json`。
+每条用例重复 `--runs` 次，记录状态、拍数、耗时，以及请示（问）、复核（修）、工件读取（读）的次数。`accepted` 算过程收敛；遇到请示记 `blocked`；没配模型记 `no_model`。明细写到 `workspace/evals/<时间>.json`。
 
-最近结果（每项 3 轮）：
+**外部断言（`正` 列）**：每个用例的同名 `.json` 里有一份 `oracle`，写明函数名和固定用例。跑完后评测另起一个进程，把 `src/*.py` 里的真实函数按用例调一遍，结果记成 `oracle_passed`。`accepted` 只说明模型自己写的测试通过了；`expect.oracle` 为真时，外部断言也通过才算这一轮通过。断言只认函数名，不依赖模型把文件命名成什么。
+
+```json
+{
+  "oracle": {
+    "call": "greet",
+    "cases": [{"args": ["小明"], "returns": "你好，小明"}]
+  },
+  "expect": {"status": "accepted", "oracle": true}
+}
+```
+
+`expect_error: true` 的用例要求实现抛出异常，用来检查边界条件；断言进程有 30 秒超时。
+
+最近结果（每项 3 轮，**旧口径**：只看 `accepted`，没有外部断言）：
 
 | 评测集 | 通过 | 说明 |
 |---|---|---|
@@ -207,7 +221,7 @@ py -3 -m helix eval --suite evals/basic --runs 2 --max-beats 16 --relaxed
 | `evals/ambiguous` | 2/3 | 先请示、有裁决、再完成 |
 | `evals/long` | 2/3 | 多需求长委托，读取不超预算 |
 
-样本只有 3 轮，不能当成通用成功率。失败轮次和原因保留在 `workspace/evals/` 的报告里。
+这组数字只证明协议和治理会收敛，**不能证明代码写对了**：模型自己写 `tests/` 又自己写 `src/`，测试通过就验收。接入 `oracle` 之后要以 `正` 列和「外部断言 x/y」为准，旧结果需要重跑。样本只有 3 轮，也不能当成通用成功率。
 
 ### 对照：受约束 vs 放开
 

@@ -1,0 +1,15 @@
+{
+  "oracle": {
+    "call": "greet",
+    "cases": [
+      {"label": "中文名", "args": ["小明"], "returns": "你好，小明"},
+      {"label": "英文名", "args": ["Ada"], "returns": "你好，Ada"},
+      {"label": "空名", "args": [""], "returns": "你好，"}
+    ]
+  },
+  "expect": {
+    "status": "accepted",
+    "no_clarify": true,
+    "oracle": true
+  }
+}

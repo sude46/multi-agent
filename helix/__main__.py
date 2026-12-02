@@ -203,17 +203,20 @@ def run_eval(suite: str, runs: int = 1, max_beats: int = 12, only: list[str] | N
     if not rows:
         print(f"{suite} 里没有委托")
         return 2
-    print(f"{'用例':<16}{'轮次':>4}  {'状态':<8}{'拍数':>4}{'耗时':>7}{'问':>3}{'修':>3}{'读':>3}  检查")
+    print(f"{'用例':<16}{'轮次':>4}  {'状态':<8}{'拍数':>4}{'耗时':>7}{'问':>3}{'修':>3}{'读':>3}{'正':>4}  检查")
     for row in rows:
         checks = "；".join(row["checks"]) or "ok"
+        mark = "ok" if row.get("oracle_passed") else ("×" if row.get("oracle_attempted") else "-")
         print(
             f"{row['case']:<16}{row['run']:>4}  {row['status']:<8}"
-            f"{row['beats']:>4}{row['seconds']:>7}{row['questions']:>3}{row['critiques']:>3}{row['reads']:>3}  {checks}"
+            f"{row['beats']:>4}{row['seconds']:>7}{row['questions']:>3}{row['critiques']:>3}{row['reads']:>3}{mark:>4}  {checks}"
         )
     stats = evaluator.summary(rows)
     print(f"\n通过 {stats['accepted']}/{stats['total']}  平均 {stats['avg_beats']} 拍  {stats['avg_seconds']} 秒")
     if stats["checked"]:
         print(f"期望 {stats['checks_ok']}/{stats['checked']} 命中")
+    if stats["oracle_checked"]:
+        print(f"外部断言 {stats['oracle_ok']}/{stats['oracle_checked']} 通过")
     folder = ROOT / "workspace" / "evals"
     folder.mkdir(parents=True, exist_ok=True)
     report = folder / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
@@ -228,7 +231,11 @@ def run_eval(suite: str, runs: int = 1, max_beats: int = 12, only: list[str] | N
     print(f"报告：{report}")
     if any(row["status"] == "no_model" for row in rows):
         return 2
-    clean = stats["accepted"] == stats["total"] and stats["checks_ok"] == stats["checked"]
+    clean = (
+        stats["accepted"] == stats["total"]
+        and stats["checks_ok"] == stats["checked"]
+        and stats["oracle_ok"] == stats["oracle_checked"]
+    )
     return 0 if clean else 1
 
 

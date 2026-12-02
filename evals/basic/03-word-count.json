@@ -1,0 +1,17 @@
+{
+  "oracle": {
+    "call": "word_count",
+    "cases": [
+      {"label": "空串", "args": [""], "returns": 0},
+      {"label": "全空白", "args": ["   "], "returns": 0},
+      {"args": ["a b c"], "returns": 3},
+      {"label": "混合空白", "args": ["a  b\n c "], "returns": 3},
+      {"label": "不去重", "args": ["a a"], "returns": 2}
+    ]
+  },
+  "expect": {
+    "status": "accepted",
+    "no_clarify": true,
+    "oracle": true
+  }
+}

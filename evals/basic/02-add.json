@@ -1,0 +1,17 @@
+{
+  "oracle": {
+    "call": "add",
+    "cases": [
+      {"args": [1, 2], "returns": 3},
+      {"args": [-4, 1], "returns": -3},
+      {"args": [0, 0], "returns": 0},
+      {"label": "浮点不做转换", "args": [1.5, 2], "expect_error": true},
+      {"label": "字符串不做转换", "args": ["1", 2], "expect_error": true}
+    ]
+  },
+  "expect": {
+    "status": "accepted",
+    "no_clarify": true,
+    "oracle": true
+  }
+}

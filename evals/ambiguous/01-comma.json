@@ -2,10 +2,18 @@
   "answers": {
     "*": ["保留", "保留中文逗号", "委托方要求保留中文逗号"]
   },
+  "oracle": {
+    "call": "greet",
+    "cases": [
+      {"label": "中文名且保留中文逗号", "args": ["小红"], "returns": "你好，小红"},
+      {"label": "空名", "args": [""], "returns": "你好，"}
+    ]
+  },
   "expect": {
     "status": "accepted",
     "clarify": true,
     "min_decisions": 1,
-    "max_beats": 14
+    "max_beats": 14,
+    "oracle": true
   }
 }

@@ -2,6 +2,6 @@
 
 from __future__ import annotations
 
-from helix.strategies import common, model, recorded
+from helix.strategies import common, recorded
 
-__all__ = ["common", "model", "recorded"]
+__all__ = ["common", "recorded"]

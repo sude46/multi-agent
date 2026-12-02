@@ -1,7 +1,11 @@
 """评测：把一组委托按固定拍数跑完，记录通过率、拍数、耗时和机制指标。
 
-用例是 `*.md`；同名 `*.json` 可以放 `answers`（预填请示）、`faults`（失败注入）和 `expect`（检查项）。
+用例是 `*.md`；同名 `*.json` 可以放 `answers`（预填请示）、`faults`（失败注入）、
+`oracle`（外部断言）和 `expect`（检查项）。
 评测不替模型做决定，也不交互；没有预填答案的请示就算「停在待答复」。
+
+`accepted` 只说明模型自己写的测试通过了。`oracle` 另起进程，用固定用例直接调用
+模型写的 src，结果记成 `oracle_passed`；`expect.oracle` 为真时，它才算通过。
 """
 
 from __future__ import annotations
@@ -58,6 +62,9 @@ def _check(row: dict, expect: dict | None) -> list[str]:
         problems.append("没有先请示")
     if expect.get("no_clarify") and row["questions"]:
         problems.append("不应请示")
+    if expect.get("oracle") and row.get("oracle_passed") is not True:
+        detail = "；".join(row.get("oracle_failures") or []) or row.get("oracle_reason") or "没有外部断言结果"
+        problems.append("外部断言未通过：" + detail)
     if "max_beats" in expect and row["beats"] > int(expect["max_beats"]):
         problems.append(f"超过 {expect['max_beats']} 拍")
     if "max_read_marks" in expect and row["max_read_marks"] > int(expect["max_read_marks"]):
@@ -83,6 +90,7 @@ def run_case(
     questions=None,
     answers: dict | None = None,
     faults: dict | None = None,
+    oracle: dict | None = None,
     expect: dict | None = None,
     relaxed: bool = False,
 ) -> dict:
@@ -110,6 +118,11 @@ def run_case(
             "code_revs": 0,
             "checks": [],
             "checked": False,
+            "oracle_attempted": False,
+            "oracle_passed": None,
+            "oracle_checked": 0,
+            "oracle_failures": [],
+            "oracle_reason": "没有模型",
             "run_id": getattr(engine, "id", ""),
             "workdir": str(getattr(engine, "workdir", "")),
         }
@@ -155,8 +168,35 @@ def run_case(
     row.update(_telemetry(engine))
     # 请示可能在收拍前就被预填答复，时间线里只剩答复；用真正挂起过的数量兜住。
     row["questions"] = max(row["questions"], raised)
+    row["oracle_attempted"] = oracle is not None
+    if oracle is not None:
+        row.update(_oracle(engine, oracle))
     row["checks"] = _check(row, expect)
     return row
+
+
+def _oracle(engine, spec: dict) -> dict:
+    """外部断言在另一个进程里跑，模型代码崩了或死循环都不影响评测本身。"""
+    from helix.oracle import check
+
+    workdir = getattr(engine, "workdir", None)
+    if workdir is None:
+        return {"oracle_passed": False, "oracle_checked": 0, "oracle_failures": [], "oracle_reason": "没有工作目录"}
+    try:
+        result = check(workdir, spec)
+    except Exception as exc:
+        return {
+            "oracle_passed": False,
+            "oracle_checked": 0,
+            "oracle_failures": [],
+            "oracle_reason": f"{type(exc).__name__}: {exc}",
+        }
+    return {
+        "oracle_passed": bool(result.get("passed")),
+        "oracle_checked": int(result.get("checked") or 0),
+        "oracle_failures": list(result.get("failures") or []),
+        "oracle_reason": result.get("reason") or "",
+    }
 
 
 def evaluate(suite, runs: int = 1, max_beats: int = 12, only=None, make_engine=None, questions=None, relaxed: bool = False) -> list[dict]:
@@ -177,6 +217,7 @@ def evaluate(suite, runs: int = 1, max_beats: int = 12, only=None, make_engine=N
                 questions=questions,
                 answers=meta.get("answers"),
                 faults=meta.get("faults"),
+                oracle=meta.get("oracle"),
                 expect=meta.get("expect"),
                 relaxed=relaxed,
             )
@@ -189,6 +230,9 @@ def summary(rows: list[dict]) -> dict:
     total = len(rows)
     accepted = sum(1 for row in rows if row["status"] == "accepted")
     checked = [row for row in rows if row.get("checked")]
+    oracle_rows = [
+        row for row in rows if row.get("oracle_attempted") and row.get("status") != "no_model"
+    ]
     return {
         "accepted": accepted,
         "total": total,
@@ -196,4 +240,6 @@ def summary(rows: list[dict]) -> dict:
         "avg_seconds": round(sum(row["seconds"] for row in rows) / total, 1) if total else 0.0,
         "checked": len(checked),
         "checks_ok": sum(1 for row in checked if not row["checks"]),
+        "oracle_checked": len(oracle_rows),
+        "oracle_ok": sum(1 for row in oracle_rows if row.get("oracle_passed")),
     }

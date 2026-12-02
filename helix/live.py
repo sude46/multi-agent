@@ -298,11 +298,11 @@ def _build_step(engine, agent) -> str:
         return "等待实现方写 src/"
     if verification and not passed:
         if can_test:
-            return "test.run 已经失败：先 code.read 核对实现、对照 spec；测试期望写错就重写 tests/test_*.py，实现不符就把复核发给开发"
+            return "test.run 已经失败：不要再重复 code.read；先判断测试期望是否写错，写错就 code.write 重写 tests/test_*.py，实现不对就把复核发给开发；改完再 test.run"
         if can_write_tests:
-            return "测试可能写错了：核对委托后重写 tests/test_*.py，下一拍再 test.run"
+            return "测试可能写错了：核对委托后重写 tests/test_*.py，下一拍再 test.run；不要反复读同一个文件"
         if can_write_src:
-            return "收到失败复核先修 src/；确认实现符合委托就发 critique 给 verifier，请对方核对测试期望"
+            return "收到失败复核先修 src/；已经核对过就不要再 code.read，确认实现符合委托就发 critique 给 verifier"
         return ""
     if can_test and not passed:
         return "tests 与 src 已齐，调用 test.run"

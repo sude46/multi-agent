@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import json
-import os
 import re
-import subprocess
 import sys
 
+from helix import sandbox
 from helix.coder import CoderError
 from helix.context import Budget, marks
 from helix.gate import evaluate_gate, evaluate_gate_spec
@@ -180,11 +179,11 @@ class Box:
         grant = self._grant("code.write")
         if grant is None:
             return self._denied()
-        ok, error = _check_path(path, grant.get("path_prefix"))
+        ok, error = _check_path(self.run.workdir, path, grant.get("path_prefix"))
         if not ok:
             self._note("code.write", False, {"path": path, "error": error})
             return {"ok": False, "error": error, "data": None}
-        target = self.run.workdir / path
+        target = sandbox.resolve_in_root(self.run.workdir, path)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
         # 文件变了，旧的重复动作计数就作废；下一拍重跑测试不算原地打转。
@@ -212,11 +211,11 @@ class Box:
             return {"ok": False, "error": str(exc), "data": None}
         paths = []
         for item in result.get("files") or []:
-            ok, error = _check_path(item["path"], grant.get("path_prefix"))
+            ok, error = _check_path(self.run.workdir, item["path"], grant.get("path_prefix"))
             if not ok:
                 self._note("code.delegate", False, {"path": item["path"], "error": error})
                 return {"ok": False, "error": error, "data": None}
-            target = self.run.workdir / item["path"]
+            target = sandbox.resolve_in_root(self.run.workdir, item["path"])
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(item["content"], encoding="utf-8")
             paths.append(item["path"])
@@ -232,11 +231,11 @@ class Box:
         grant = self._grant("code.read")
         if grant is None:
             return self._denied()
-        ok, error = _check_path(path, grant.get("path_prefix"))
+        ok, error = _check_path(self.run.workdir, path, grant.get("path_prefix"))
         if not ok:
             self._note("code.read", False, {"path": path, "error": error})
             return {"ok": False, "error": error, "data": None}
-        target = self.run.workdir / path
+        target = sandbox.resolve_in_root(self.run.workdir, path)
         if not target.exists():
             self._note("code.read", False, {"path": path, "error": "文件不存在"})
             return {"ok": False, "error": "文件不存在", "data": None}
@@ -253,7 +252,7 @@ class Box:
         grant = self._grant("test.run")
         if grant is None:
             return self._denied()
-        ok, error = _check_path(path, grant.get("path_prefix"))
+        ok, error = _check_path(self.run.workdir, path, grant.get("path_prefix"))
         if not ok:
             self._note("test.run", False, {"path": path, "error": error})
             return {"ok": False, "error": error, "data": None}
@@ -269,35 +268,44 @@ class Box:
             }
             self._note("test.run", False, {"path": path, "injected": True, **data})
             return {"ok": True, "error": "", "data": data}
-        env = os.environ.copy()
-        env["PYTHONPATH"] = str(self.run.workdir / "src")
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-        env["PYTHONIOENCODING"] = "utf-8"
-        completed = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                "-q",
-                path,
-                "-p",
-                "no:cacheprovider",
-                "--tb=short",
-            ],
-            cwd=self.run.workdir,
-            env=env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=60,
-            check=False,
-        )
-        output = ((completed.stdout or "") + ("\n" + completed.stderr if completed.stderr else "")).strip()
-        failed = list(dict.fromkeys(re.findall(r"::(test_[A-Za-z0-9_]+)", output)))
-        excerpt = output[-1500:]
-        data = {"passed": completed.returncode == 0, "exit_code": completed.returncode, "failed": failed, "excerpt": excerpt}
-        self._note("test.run", True, {"path": path, "passed": data["passed"], "failed": failed, "exit_code": completed.returncode, "excerpt": excerpt})
+        try:
+            result = sandbox.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    "-q",
+                    path,
+                    "-p",
+                    "no:cacheprovider",
+                    "--tb=short",
+                ],
+                cwd=self.run.workdir,
+                root=self.run.workdir,
+                timeout=60,
+                env={
+                    "PYTHONPATH": str(self.run.workdir / "src"),
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                    "PYTHONIOENCODING": "utf-8",
+                },
+            )
+        except (sandbox.SandboxError, OSError) as exc:
+            data = {"passed": False, "exit_code": -1, "failed": [], "excerpt": f"测试起不来：{exc}"}
+            self._note("test.run", False, {"path": path, **data})
+            return {"ok": True, "error": "", "data": data}
+        if result["timed_out"]:
+            data = {"passed": False, "exit_code": -1, "failed": [], "excerpt": "测试超过 60 秒"}
+        else:
+            output = ((result["stdout"] or "") + ("\n" + result["stderr"] if result["stderr"] else "")).strip()
+            failed = list(dict.fromkeys(re.findall(r"::(test_[A-Za-z0-9_]+)", output)))
+            excerpt = output[-1500:]
+            data = {
+                "passed": result["returncode"] == 0,
+                "exit_code": result["returncode"],
+                "failed": failed,
+                "excerpt": excerpt,
+            }
+        self._note("test.run", True, {"path": path, "passed": data["passed"], "failed": data["failed"], "exit_code": data["exit_code"], "excerpt": data["excerpt"]})
         return {"ok": True, "error": "", "data": data}
 
     def set_stage(self, name: str) -> dict:
@@ -421,10 +429,27 @@ class Box:
         return message
 
 
-def _check_path(path: str, prefix: str | None) -> tuple[bool, str]:
-    norm = path.replace("\\", "/")
-    if ".." in norm.split("/"):
+def _check_path(workdir, path: str, prefix: str | None) -> tuple[bool, str]:
+    raw = str(path or "").replace("\\", "/")
+    if not raw:
+        return False, "路径不能为空"
+    if raw.startswith("/") or (len(raw) > 1 and raw[1] == ":"):
+        return False, "路径必须是工作目录内的相对路径"
+    parts = [part for part in raw.split("/") if part not in ("", ".")]
+    if any(part == ".." for part in parts):
         return False, "路径不能跳出工作目录"
-    if prefix and not norm.startswith(prefix):
+    norm = "/".join(parts)
+    if not norm:
+        return False, "路径不能为空"
+    base = prefix.replace("\\", "/").strip("/") if prefix else ""
+    if base and norm != base and not norm.startswith(base + "/"):
         return False, f"这个角色只能写在 {prefix} 下"
+    try:
+        target = sandbox.resolve_in_root(workdir, norm)
+        if base:
+            allowed = sandbox.resolve_in_root(workdir, base)
+            if target != allowed and not target.is_relative_to(allowed):
+                return False, f"这个角色只能写在 {prefix} 下"
+    except sandbox.SandboxError as exc:
+        return False, str(exc)
     return True, ""

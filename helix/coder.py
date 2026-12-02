@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
+
+from helix import sandbox
 
 
 class CoderError(Exception):
@@ -52,21 +53,17 @@ class ExternalCoder:
 
     def write(self, workdir: Path, task: dict) -> dict:
         del task
-        completed = subprocess.run(
-            [*self.command, str(workdir)],
-            cwd=workdir,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=120,
-            check=False,
-        )
-        if completed.returncode != 0:
-            detail = (completed.stderr or completed.stdout or "").strip()
-            raise CoderError(detail or f"编码代理退出码 {completed.returncode}")
         try:
-            payload = json.loads(completed.stdout)
+            result = sandbox.run([*self.command, str(workdir)], cwd=workdir, root=workdir, timeout=120)
+        except (sandbox.SandboxError, OSError) as exc:
+            raise CoderError(f"编码代理起不来：{exc}") from exc
+        if result["timed_out"]:
+            raise CoderError("编码代理超过 120 秒")
+        if result["returncode"] != 0:
+            detail = (result["stderr"] or result["stdout"] or "").strip()
+            raise CoderError(detail or f"编码代理退出码 {result['returncode']}")
+        try:
+            payload = json.loads(result["stdout"])
         except json.JSONDecodeError as exc:
             raise CoderError("编码代理没有交回 JSON") from exc
         files = payload.get("files") or []

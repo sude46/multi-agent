@@ -9,9 +9,10 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
+
+from helix import sandbox
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC_NAME = ".helix_oracle.json"
@@ -104,27 +105,26 @@ def check(workdir: Path, spec: dict, timeout: int = 30) -> dict:
         spec_path.write_text(json.dumps(spec, ensure_ascii=False, indent=2), encoding="utf-8")
     except OSError as exc:
         return {"passed": False, "checked": 0, "failures": [], "reason": f"写断言文件失败：{exc}"}
-    env = os.environ.copy()
-    env["PYTHONPATH"] = os.pathsep.join([str(ROOT), str(workdir / "src"), env.get("PYTHONPATH", "")]).strip(os.pathsep)
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    env["PYTHONIOENCODING"] = "utf-8"
+    env = {
+        "PYTHONPATH": os.pathsep.join([str(ROOT), str(workdir / "src")]),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONIOENCODING": "utf-8",
+    }
     try:
-        completed = subprocess.run(
+        result = sandbox.run(
             [sys.executable, "-m", "helix.oracle", str(workdir), str(spec_path)],
             cwd=workdir,
-            env=env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
+            root=workdir,
             timeout=timeout,
-            check=False,
+            env=env,
         )
-    except subprocess.TimeoutExpired:
+    except (sandbox.SandboxError, OSError) as exc:
+        return {"passed": False, "checked": 0, "failures": [], "reason": f"断言进程起不来：{exc}"}
+    if result["timed_out"]:
         return {"passed": False, "checked": 0, "failures": [], "reason": f"外部断言超过 {timeout} 秒"}
-    lines = [line for line in (completed.stdout or "").strip().splitlines() if line.strip()]
+    lines = [line for line in (result["stdout"] or "").strip().splitlines() if line.strip()]
     if not lines:
-        detail = (completed.stderr or "").strip()[-500:]
+        detail = (result["stderr"] or "").strip()[-500:]
         return {"passed": False, "checked": 0, "failures": [], "reason": f"断言进程没有输出：{detail}"}
     try:
         return json.loads(lines[-1])

@@ -10,6 +10,7 @@ from helix.engine import STAGES, Engine
 from helix.harness import load_harness
 from helix.model_client import MISSING, OpenAIClient, model_status
 from helix.live import answer_live
+from helix import persistence
 from helix.protocol import KIND_LABELS
 from helix.scenario import ROOT, load_scenario
 from helix.skillbook import REGISTRY
@@ -17,6 +18,21 @@ from helix.skillbook import REGISTRY
 WEB = ROOT / "web"
 app = FastAPI(title="弦枢 Helix")
 RUNS: dict[str, Engine] = {}
+
+
+def _engine(run_id: str) -> Engine:
+    """内存里有就用内存；没有就从 run.db 恢复。"""
+    engine = RUNS.get(run_id)
+    if engine is not None:
+        return engine
+    try:
+        engine = Engine.resume(run_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="没有这场运行") from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    RUNS[run_id] = engine
+    return engine
 
 
 def _meta() -> dict:
@@ -69,27 +85,24 @@ def create_run(body: dict | None = Body(default=None)) -> dict:
     return {**engine.public_state(), "stepped": False}
 
 
+@app.get("/api/runs")
+def list_runs() -> dict:
+    return {"runs": persistence.list_summaries(ROOT / "workspace")}
+
+
 @app.get("/api/runs/{run_id}")
 def get_run(run_id: str) -> dict:
-    engine = RUNS.get(run_id)
-    if engine is None:
-        raise HTTPException(status_code=404, detail="没有这场运行")
-    return engine.public_state()
+    return _engine(run_id).public_state()
 
 
 @app.post("/api/runs/{run_id}/step")
 def step_run(run_id: str) -> dict:
-    engine = RUNS.get(run_id)
-    if engine is None:
-        raise HTTPException(status_code=404, detail="没有这场运行")
-    return engine.step()
+    return _engine(run_id).step()
 
 
 @app.post("/api/runs/{run_id}/reply")
 def reply_run(run_id: str, body: dict = Body()) -> dict:
-    engine = RUNS.get(run_id)
-    if engine is None:
-        raise HTTPException(status_code=404, detail="没有这场运行")
+    engine = _engine(run_id)
     try:
         answer_live(
             engine,
@@ -100,27 +113,25 @@ def reply_run(run_id: str, body: dict = Body()) -> dict:
         )
     except (KeyError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    engine.save()
     return engine.public_state()
 
 
 @app.post("/api/runs/{run_id}/pause")
 def pause_run(run_id: str, body: dict = Body()) -> dict:
-    engine = RUNS.get(run_id)
-    if engine is None:
-        raise HTTPException(status_code=404, detail="没有这场运行")
+    engine = _engine(run_id)
     agent_id = str(body.get("agent_id") or "")
     try:
         engine.pause(agent_id, bool(body.get("paused", True)))
     except KeyError as exc:
         raise HTTPException(status_code=400, detail=f"没有这个参与者：{agent_id}") from exc
+    engine.save()
     return engine.public_state()
 
 
 @app.post("/api/runs/{run_id}/arbitrate")
 def arbitrate_run(run_id: str, body: dict = Body()) -> dict:
-    engine = RUNS.get(run_id)
-    if engine is None:
-        raise HTTPException(status_code=404, detail="没有这场运行")
+    engine = _engine(run_id)
     try:
         resolve_dispute(
             engine,
@@ -131,6 +142,7 @@ def arbitrate_run(run_id: str, body: dict = Body()) -> dict:
         )
     except (KeyError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    engine.save()
     return engine.public_state()
 
 

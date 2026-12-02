@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 from datetime import datetime
+from pathlib import Path
 
 from helix import evaluate as evaluator
 from helix.engine import Engine
@@ -89,6 +90,34 @@ def run_graph(scenario: str) -> int:
     print(
         f"\n{state['status']}  阶段={state['stage']}  拍数={len(engine.beats)}  {state.get('reason', '')}"
     )
+    return 0 if state["status"] == "accepted" else 1
+
+
+def resume_run(run_id: str, workdir: str | None = None, max_beats: int | None = None, no_play: bool = False) -> int:
+    """从 run.db 恢一场运行，默认继续跑到验收或上限。"""
+    try:
+        engine = Engine.resume(run_id, workdir=Path(workdir) if workdir else None)
+    except (FileNotFoundError, RuntimeError) as exc:
+        print(exc)
+        return 2
+    if max_beats:
+        engine.scenario.max_beats = max_beats
+    state = engine.public_state()
+    print(f"{state['id']}  {state['status']}  阶段={state['stage']}  拍数={engine.beat_no}")
+    if no_play or state["status"] in ("accepted", "failed"):
+        return 0 if state["status"] == "accepted" else 1
+    state = engine.play()
+    names = {agent["id"]: agent["name"] for agent in state["agents"]}
+    for beat in state["beats"]:
+        parts = []
+        for lane in beat["lanes"]:
+            if lane["agent"] == "conductor" and lane["action"] == "idle":
+                continue
+            parts.append(f"{names.get(lane['agent'], lane['agent'])}:{lane['action']}")
+        print(f"第{beat['beat']}拍  " + "  ".join(parts))
+    print()
+    _print_timeline(state)
+    print(f"\n{state['status']}  阶段={state['stage']}  {state.get('reason', '')}")
     return 0 if state["status"] == "accepted" else 1
 
 
@@ -317,6 +346,11 @@ def main() -> None:
     dispute_parser.add_argument("--choice", default="按测试口径修复")
     dispute_parser.add_argument("--label", default="以验收测试为准")
     dispute_parser.add_argument("--rationale", default="测试是委托方接受的验收标准。")
+    resume_parser = sub.add_parser("resume", help="从 SQLite 快照继续一场运行")
+    resume_parser.add_argument("run_id")
+    resume_parser.add_argument("--workdir", default=None, help="自定义运行目录")
+    resume_parser.add_argument("--max-beats", type=int, default=None, dest="max_beats")
+    resume_parser.add_argument("--no-play", action="store_true", help="只恢复并打印状态，不继续推进")
     sub.add_parser("doctor", help="检查模型连通性")
     sub.add_parser("runs", help="列出已落盘的运行")
     args = parser.parse_args()
@@ -335,6 +369,8 @@ def main() -> None:
         raise SystemExit(run_eval(args.suite, args.runs, args.max_beats, args.only, args.relaxed))
     if args.command == "runs":
         raise SystemExit(list_runs())
+    if args.command == "resume":
+        raise SystemExit(resume_run(args.run_id, args.workdir, args.max_beats, args.no_play))
     if args.command == "dispute":
         raise SystemExit(run_dispute(args.scenario, args.choice, args.label, args.rationale))
     if args.command == "doctor":

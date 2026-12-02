@@ -9,6 +9,16 @@ class ArtifactStore:
     def __init__(self) -> None:
         self.items: dict[str, dict] = {}
 
+    @classmethod
+    def from_records(cls, records: list[dict]) -> "ArtifactStore":
+        """从快照恢复卷宗；切片按正文重新算，不信任旧缓存。"""
+        store = cls()
+        for record in records:
+            item = copy.deepcopy(record)
+            item["slices"] = slices_of(item["body"])
+            store.items[item["id"]] = item
+        return store
+
     def publish(self, art_id: str, kind: str, title: str, body: object) -> dict:
         current = self.items.get(art_id)
         if current is None:

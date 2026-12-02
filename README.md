@@ -2,7 +2,12 @@
 
 > 严格多 Agent 的研发运行时：角色、上场顺序、工具权限和工件能力都由 `agents/` 下的声明决定；角色之间只走 A2A/1 信封，移交按 `consumes` 路由，冲突按场景配置进仲裁。
 
-`Python 3.13` · `FastAPI` · `pytest 102 passed` · 调度台无前端构建
+`Python 3.13` · `FastAPI` · `pytest 107 passed` · 调度台无前端构建
+
+- **声明式角色**：加一个参与者只需要 `agents/<id>/` 下的 AGENT.md、tools.json 和技能。
+- **两种推进**：录制场景离线可复现；新委托走真模型，每拍自己选动作。
+- **可续跑**：每场 `workspace/<run>/run.db` 保存完整状态，`helix resume <run_id>` 从库里恢复。
+- **有治理和评测**：门禁、验收、仲裁、预算、外部断言都在同一条内核上跑。
 
 ---
 
@@ -39,7 +44,7 @@ flowchart TB
     subgraph Out["外部与落盘"]
         LLM["OpenAI 兼容模型"]
         COD["外部编码代理"]
-        SNAP["workspace/run-id/run.json"]
+        SNAP["workspace/run-id/<br/>run.json + run.db"]
     end
 
     CLI --> ENG
@@ -113,7 +118,7 @@ sequenceDiagram
 ### 目录
 
 ```text
-helix/            内核：engine, scheduler, policies, bus, protocol, gate, artifacts, arbiter
+helix/            内核：engine, scheduler, policies, bus, protocol, gate, artifacts, persistence, arbiter
 agents/           角色声明：AGENT.md + tools.json + skills/ + knowledge/
 scenarios/        录制场景：harbor, tab, streak, dispute
 evals/            固定委托 + 外部断言
@@ -128,13 +133,14 @@ workspace/        运行快照与评测明细（gitignore）
 
 ```bash
 py -3 -m pip install -r requirements.txt
-py -3 -m pytest                     # 102 passed
+py -3 -m pytest                     # 107 passed
 
 py -3 -m helix run                  # 港记，录制步骤
 py -3 -m helix run --scenario tab   # 分账
 py -3 -m helix run --scenario streak
 py -3 -m helix graph --scenario harbor
 py -3 -m helix dispute              # 冲突 → 裁决 → 修复 → 验收
+py -3 -m helix resume cli-harbor    # 从 run.db 续跑
 py -3 -m helix serve                # 调度台 http://127.0.0.1:8765
 ```
 
@@ -160,6 +166,7 @@ py -3 -m helix live --brief "写一个 greet(name)，返回「你好，」加名
 | `helix dispute` | 否 | 冲突、人工裁决、修复、验收的完整链路 |
 | `helix live` | 是 | 新委托，模型每拍自己选一个动作 |
 | `helix eval` | 是 | 重复跑固定委托，记录过程结果和外部断言 |
+| `helix resume` | 视状态 | 从 `run.db` 恢复一场运行，默认继续跑到验收 |
 | `helix serve` | 视委托 | 本地调度台，单用户控制台 |
 | `helix runs` | 否 | 列出已落盘的运行 |
 
@@ -265,14 +272,19 @@ py -3 -m helix runs
 
 页面是 `web/index.html`、`web/app.js`、`web/styles.css`，原生 JS，没有构建步骤。每个参战角色一条泳道，同一拍的动作带同一个节拍号；可以逐步，也可以一次跑完；遇到请示在页面上等人答复。
 
-运行状态落在 `workspace/<run>/run.json`：开场写一份 `ready`，之后每拍覆盖。它是审计快照，**还不能从快照续跑**。
+每场运行在 `workspace/<run>/` 下写两份状态：
+
+- `run.db`：SQLite 快照，`runs/events/artifacts/decisions` 四张表，拍收尾落盘；`helix resume <run_id>` 和服务端 `GET /api/runs/{id}` 都从这里恢复。
+- `run.json`：人看的审计快照，开场写 `ready`，之后每拍覆盖。
+
+`GET /api/runs` 会列出 `workspace/*/run.db` 里的历史运行；服务端重启后，第一次访问某场运行会自动从库载入。
 
 ---
 
 ## 边界
 
-- 单进程、运行态在内存：没有鉴权、多租户、并发控制和任务队列。
-- `run.json` 只用于审计，不支持中断后续跑；LangGraph 的 `MemorySaver` 也只在进程内有效。
+- 单进程：没有鉴权、多租户、并发控制和任务队列；SQLite 只负责单机续跑。
+- `run.db` 保存拍收尾的完整状态，进程崩溃后从上一拍恢复；LangGraph 的 `MemorySaver` 仍只在进程内有效。
 - 工具没有沙箱：`code.write` 只做路径前缀检查；外部编码代理是带工作目录和 120 秒超时的 `subprocess`，没有环境变量清洗和输出上限，也不是容器隔离。
 - 没有 Docker、CI、监控和成本统计。
 - 不是通用 SWE Agent：真模型只在四类小样本委托上验证过，失败轮次仍存在。

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import secrets
@@ -10,7 +11,7 @@ import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
-from helix import arbiter, policies
+from helix import arbiter, persistence, policies
 from helix.artifacts import ArtifactStore
 from helix.bus import MessageBus
 from helix.coder import ExternalCoder, ScriptedCoder
@@ -53,6 +54,7 @@ class Engine:
         self.harness = harness
         self.workdir = workdir
         self.id = run_id
+        self.root = ROOT
         self.store = ArtifactStore()
         self.seq = 0
         self.participants = Participants(harness)
@@ -101,6 +103,7 @@ class Engine:
         if coder is None and scenario_obj.mode == "menu":
             coder = ScriptedCoder(scenario_obj.recorded)
         engine = cls(scenario_obj, harness, folder, run_id if workdir is None else folder.name, coder)
+        engine.root = root
         engine.save()
         return engine
 
@@ -130,6 +133,7 @@ class Engine:
         if model is None:
             model = OpenAIClient.from_env()
         engine = cls(scenario_obj, harness, folder, run_id if workdir is None else folder.name, coder)
+        engine.root = root
         engine.model = model
         engine.faults = dict(faults or {})
         engine.relaxed = bool(relaxed)
@@ -394,7 +398,7 @@ class Engine:
                 self.stage_log.append(stage)
 
     def save(self, state: dict | None = None) -> None:
-        """把这一场的公开状态落到工作目录；进程退出后还能从 run.json 查。"""
+        """公开状态写 run.json 供人看；同一份快照写 run.db 供续跑。"""
         target = self.workdir / "run.json"
         payload = {
             "saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -403,6 +407,141 @@ class Engine:
         tmp = target.with_name("run.json.tmp")
         tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(target)
+        persistence.save_run(self, payload["state"])
+
+    def snapshot(self) -> dict:
+        """续跑所需的全部状态；只在一拍收尾或开场时取，不含半拍。"""
+        coder = None
+        if self.coder is not None:
+            coder = {
+                "name": str(getattr(self.coder, "name", "")),
+                "command": [str(item) for item in (getattr(self.coder, "command", []) or [])],
+            }
+        return {
+            "v": 1,
+            "id": self.id,
+            "root": str(self.root),
+            "scenario": {
+                "id": self.scenario.id,
+                "mode": self.scenario.mode,
+                "brief": self.scenario.brief,
+                "max_beats": int(self.scenario.max_beats),
+            },
+            "workdir": str(self.workdir),
+            "status": self.status,
+            "reason": self.reason,
+            "stage": self.stage,
+            "stage_log": copy.deepcopy(self.stage_log),
+            "beat_no": self.beat_no,
+            "tick_code_rev": self.tick_code_rev,
+            "seq": self.seq,
+            "gate_ok": self.gate_ok,
+            "relaxed": self.relaxed,
+            "faults": copy.deepcopy(self.faults),
+            "paused_agents": sorted(self.paused_agents),
+            "sent_kinds": dict(self.sent_kinds),
+            "answered_decisions": sorted(self.answered_decisions),
+            "requirements": copy.deepcopy(self.requirements),
+            "questions": copy.deepcopy(self.questions),
+            "spec": copy.deepcopy(self.spec),
+            "adr": copy.deepcopy(self.adr),
+            "pins": copy.deepcopy(self.pins),
+            "scratch": copy.deepcopy(self.scratch),
+            "timeline": copy.deepcopy(self.timeline),
+            "beats": copy.deepcopy(self.beats),
+            "decisions": copy.deepcopy(self.decisions),
+            "artifacts": copy.deepcopy(list(self.store.items.values())),
+            "inboxes": copy.deepcopy(self.mailbox.snapshot()),
+            "coder": coder,
+            "has_model": self.model is not None,
+        }
+
+    @classmethod
+    def resume(
+        cls,
+        run_id: str,
+        root: Path | None = None,
+        workdir: Path | None = None,
+        model=_UNSET,
+        coder=_UNSET,
+    ) -> "Engine":
+        """从 run.db 恢复一场运行；终态也能恢复，只是不再推进。"""
+        root = Path(root).resolve() if root else ROOT
+        if workdir is not None:
+            folder = Path(workdir).resolve()
+        else:
+            path = persistence.find_run(run_id, root / "workspace")
+            if path is None:
+                raise FileNotFoundError(f"没有找到 {run_id} 的 run.db")
+            folder = path.parent
+        snapshot = persistence.load_snapshot(persistence.db_path(folder), run_id)
+        if snapshot is None:
+            raise FileNotFoundError(f"没有找到 {run_id} 的快照")
+        return cls._restore(snapshot, root, model, coder)
+
+    @classmethod
+    def _restore(cls, snapshot: dict, root: Path, model, coder) -> "Engine":
+        data = snapshot.get("scenario") or {}
+        mode = str(data.get("mode") or "")
+        if mode == "live":
+            scenario = live_scenario(str(data.get("brief") or ""))
+        else:
+            scenario = load_scenario(str(data.get("id") or "harbor"), root)
+        scenario.max_beats = int(data.get("max_beats") or scenario.max_beats)
+        harness = load_harness(REGISTRY, root, scenario.agents)
+        workdir = Path(str(snapshot.get("workdir") or "")).resolve()
+        if not workdir.is_dir():
+            raise FileNotFoundError(f"运行目录不存在：{workdir}")
+        if coder is _UNSET:
+            info = snapshot.get("coder") or {}
+            command = list(info.get("command") or [])
+            if command:
+                coder = ExternalCoder(command)
+            elif scenario.mode == "menu":
+                coder = ScriptedCoder(scenario.recorded)
+            else:
+                coder = None
+        engine = cls(scenario, harness, workdir, str(snapshot["id"]), coder)
+        engine.root = root
+        engine.store = ArtifactStore.from_records(snapshot.get("artifacts") or [])
+        engine.bus.boxes = {
+            agent_id: copy.deepcopy((snapshot.get("inboxes") or {}).get(agent_id) or [])
+            for agent_id in harness.agents
+        }
+        engine.seq = int(snapshot.get("seq") or 0)
+        engine.paused_agents = set(snapshot.get("paused_agents") or [])
+        engine.timeline = copy.deepcopy(snapshot.get("timeline") or [])
+        engine.beats = copy.deepcopy(snapshot.get("beats") or [])
+        engine.decisions = copy.deepcopy(snapshot.get("decisions") or [])
+        engine.sent_kinds = dict(snapshot.get("sent_kinds") or {})
+        engine.requirements = copy.deepcopy(snapshot.get("requirements") or [])
+        engine.questions = copy.deepcopy(snapshot.get("questions") or [])
+        engine.answered_decisions = set(snapshot.get("answered_decisions") or [])
+        engine.spec = copy.deepcopy(snapshot.get("spec"))
+        engine.adr = copy.deepcopy(snapshot.get("adr"))
+        engine.pins = copy.deepcopy(snapshot.get("pins") or [])
+        engine.scratch = copy.deepcopy(snapshot.get("scratch") or {})
+        engine.gate_ok = bool(snapshot.get("gate_ok"))
+        engine.beat_no = int(snapshot.get("beat_no") or 0)
+        engine.tick_code_rev = int(snapshot.get("tick_code_rev") or 0)
+        engine.stage = str(snapshot.get("stage") or "pending")
+        engine.stage_log = list(snapshot.get("stage_log") or [])
+        engine.status = str(snapshot.get("status") or "ready")
+        engine.reason = str(snapshot.get("reason") or "")
+        engine.relaxed = bool(snapshot.get("relaxed"))
+        engine.faults = dict(snapshot.get("faults") or {})
+        engine._beat = None
+        if model is _UNSET:
+            if snapshot.get("has_model"):
+                model = OpenAIClient.from_env()
+                if model is None:
+                    raise RuntimeError(
+                        "续跑需要模型配置：HELIX_MODEL_BASE_URL、HELIX_MODEL_API_KEY、HELIX_MODEL_NAME"
+                    )
+            else:
+                model = None
+        engine.model = model
+        return engine
 
     def public_state(self) -> dict:
         return {

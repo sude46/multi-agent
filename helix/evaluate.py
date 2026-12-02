@@ -43,6 +43,7 @@ def _telemetry(engine) -> dict:
         ),
         "test_runs": sum(1 for entry in traces if entry.get("tool") == "test.run"),
         "code_revs": revs.get("code", 0),
+        "republishes": sum(max(0, rev - 1) for rev in revs.values()),
     }
 
 
@@ -83,10 +84,11 @@ def run_case(
     answers: dict | None = None,
     faults: dict | None = None,
     expect: dict | None = None,
+    relaxed: bool = False,
 ) -> dict:
     """跑一段委托，返回状态、拍数、耗时、机制指标和期望检查。"""
     if make_engine is None:
-        engine = Engine.start_live(brief, faults=faults)
+        engine = Engine.start_live(brief, faults=faults, relaxed=relaxed)
     else:
         engine = make_engine(brief)
         if faults and hasattr(engine, "faults"):
@@ -157,7 +159,7 @@ def run_case(
     return row
 
 
-def evaluate(suite, runs: int = 1, max_beats: int = 12, only=None, make_engine=None, questions=None) -> list[dict]:
+def evaluate(suite, runs: int = 1, max_beats: int = 12, only=None, make_engine=None, questions=None, relaxed: bool = False) -> list[dict]:
     """按文件名顺序跑一个目录下的委托，每段重复 runs 次。"""
     paths = sorted(Path(suite).glob("*.md"))
     wanted = set(only or [])
@@ -176,6 +178,7 @@ def evaluate(suite, runs: int = 1, max_beats: int = 12, only=None, make_engine=N
                 answers=meta.get("answers"),
                 faults=meta.get("faults"),
                 expect=meta.get("expect"),
+                relaxed=relaxed,
             )
             row.update({"case": case["name"], "run": index + 1})
             rows.append(row)

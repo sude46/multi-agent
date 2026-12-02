@@ -1,0 +1,37 @@
+{
+  "id": "dispute",
+  "mode": "menu",
+  "agents": ["conductor", "analyst", "architect", "verifier", "implementer"],
+  "gate": {
+    "requires": ["prd", "spec", "adr"],
+    "predicates": [
+      "requirements_confirmed",
+      "questions_resolved",
+      "spec_covers_requirements",
+      "spec_covers_decisions",
+      "adr_complete"
+    ]
+  },
+  "name": "奇偶判定",
+  "english": "Parity",
+  "tagline": "测试与实现对不上时转仲裁",
+  "mission": "实现 is_even(n)：偶数返回 True，奇数返回 False。没有不可逆口径，测试结果就是验收口径。",
+  "lesson": "同一组失败出现时，相关角色停手，写冲突卷宗；人工裁决后任务回到负责人，再继续验收。",
+  "max_beats": 16,
+  "tasks": [
+    {
+      "id": "accept-parity",
+      "goal": "代码与验收结果都落盘后才算完成",
+      "requires": ["code", "verification"],
+      "checks": [
+        {"kind": "slice", "id": "verification", "slice": "passed", "message": "验收结果里没有 passed"}
+      ]
+    }
+  ],
+  "collaboration": {
+    "level": "L2",
+    "challenge_quota": {},
+    "critique_round_limit": 1,
+    "dispute": {"enabled": true, "arbiter": "human", "rule_fallback": "conductor", "max_attempts": 2}
+  }
+}

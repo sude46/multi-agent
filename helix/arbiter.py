@@ -124,7 +124,7 @@ def resolve(engine, dispute_id: str, choice: str, label: str, rationale: str) ->
         to=owner,
         kind="task",
         intent="仲裁已裁决，继续推进",
-        payload={"goal": target["kind"], "arbitrated": True, "decision_id": decision_id},
+        payload={"goal": target["kind"], "arbitrated": True, "decision_id": decision_id, "label": label},
         caused_by=dispute_id,
         refs=[{"decision": decision_id}],
         expects=None,

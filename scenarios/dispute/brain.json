@@ -1,0 +1,123 @@
+{
+  "steps": [
+    {
+      "id": "conductor-pin",
+      "agent": "conductor",
+      "action": "pin",
+      "skill": "conduct",
+      "executor": "skill",
+      "because": "钉上委托书、使命和纪律",
+      "when": {"pinned": false},
+      "tools": ["artifact.publish", "context.pin"]
+    },
+    {
+      "id": "analyst-prd",
+      "agent": "analyst",
+      "action": "publish_prd",
+      "because": "委托还没有卷宗",
+      "when": {"has_prd": false},
+      "tools": ["artifact.publish"],
+      "title": "奇偶判定需求卷宗",
+      "prd": {
+        "summary": "只有一条已确认需求，没有待裁决项。",
+        "requirements": [
+          {
+            "id": "R1",
+            "title": "奇偶判定",
+            "anchor": "偶数返回 True，奇数返回 False",
+            "statement": "偶数返回 True，奇数返回 False。",
+            "acceptance": "is_even(4) 为 True，is_even(3) 为 False。",
+            "status": "confirmed",
+            "blocks": [],
+            "policy": ""
+          }
+        ],
+        "open_questions": [],
+        "out_of_scope": [],
+        "rejected": [],
+        "glossary": "偶数：能被 2 整除的整数。",
+        "citations": [],
+        "rev_note": "没有不可逆口径"
+      }
+    },
+    {
+      "id": "architect-clarify",
+      "agent": "architect",
+      "action": "clarify",
+      "because": "还有不可逆问题没裁决",
+      "when": {"blocked": true},
+      "tools": []
+    },
+    {
+      "id": "analyst-answer",
+      "agent": "analyst",
+      "action": "answer",
+      "because": "信箱里有请示",
+      "when": {"inbox_kind": "clarify"},
+      "tools": ["stakeholder.ask", "artifact.read", "artifact.patch", "decision.record"]
+    },
+    {
+      "id": "architect-specify",
+      "agent": "architect",
+      "action": "specify",
+      "because": "需求已确认，可以写方案",
+      "when": {"has_prd": true, "blocked": false, "has_spec": false},
+      "tools": ["knowledge.search", "artifact.publish", "gate.evaluate"],
+      "spec_title": "奇偶判定方案",
+      "spec": {
+        "name": "Parity",
+        "policies": {},
+        "mappings": [
+          {"req": "R1", "component": "is_even", "test": "test_odd"}
+        ],
+        "knowledge_ids": ["splitting"]
+      },
+      "adr": {
+        "title": "直接取模",
+        "decision_ids": [],
+        "citation": "splitting",
+        "rejected": [
+          {"pattern": "把所有数都判成偶数", "because": "奇数用例会失败。"}
+        ],
+        "context": "只做整数判定，不引入额外依赖。"
+      }
+    },
+    {
+      "id": "verifier-write",
+      "agent": "verifier",
+      "action": "write_tests",
+      "because": "按方案写测试，先不看代码",
+      "when": {"gate_ok": true, "tests_written": false},
+      "tools": ["knowledge.search", "code.write"],
+      "source": "test_parity.py",
+      "path": "tests/test_parity.py"
+    },
+    {
+      "id": "implementer-draft",
+      "agent": "implementer",
+      "action": "delegate",
+      "because": "门禁已通过，把方案交给编码代理",
+      "when": {"gate_ok": true, "has_code": false},
+      "tools": ["artifact.read", "artifact.publish", "code.delegate"]
+    },
+    {
+      "id": "implementer-repair",
+      "agent": "implementer",
+      "action": "delegate",
+      "because": "仲裁已裁决，按测试口径修复",
+      "when": {"inbox_kind": "task"},
+      "tools": ["artifact.read", "artifact.publish", "code.delegate"]
+    },
+    {
+      "id": "verifier-run",
+      "agent": "verifier",
+      "action": "run_tests",
+      "because": "代码版本变了，独立跑验收",
+      "repeat": true,
+      "when": {"code_changed": true},
+      "tools": ["test.run", "artifact.publish"],
+      "test_path": "tests/test_parity.py",
+      "report_title": "奇偶判定验收报告"
+    }
+  ]
+}

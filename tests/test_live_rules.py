@@ -16,3 +16,12 @@ def test_next_step_tells_analyst_to_publish_prd(tmp_path):
     engine = Engine.start("harbor", workdir=tmp_path)
     agent = engine.harness.agents["analyst"]
     assert "发布 prd" in _next_step(engine, agent)
+
+
+def test_relaxed_disables_repeat_guard_and_ownership(tmp_path):
+    engine = Engine.start("harbor", workdir=tmp_path)
+    engine.relaxed = True
+    agent = engine.harness.agents["architect"]
+    for _ in range(3):
+        assert _repeat_guard(engine, agent, "artifact.read", {"id": "spec"}) == ""
+    engine.check_ownership("implementer", "spec")

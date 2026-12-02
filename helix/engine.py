@@ -83,6 +83,7 @@ class Engine:
         self.stage_labels = dict(STAGES)
         self.coder = coder
         self.model = None
+        self.relaxed = False
         self.faults: dict = {}
         self._beat: dict | None = None
 
@@ -112,6 +113,7 @@ class Engine:
         model=None,
         coder=_UNSET,
         faults: dict | None = None,
+        relaxed: bool = False,
     ) -> "Engine":
         text = brief.strip()
         if not text:
@@ -130,6 +132,7 @@ class Engine:
         engine = cls(scenario_obj, harness, folder, run_id if workdir is None else folder.name, coder)
         engine.model = model
         engine.faults = dict(faults or {})
+        engine.relaxed = bool(relaxed)
         engine.save()
         return engine
 
@@ -186,6 +189,8 @@ class Engine:
 
     def check_ownership(self, agent_id: str, art_id: str) -> None:
         """工件只能由声明了这项产出的角色发布；没有声明产出的工件不限制。"""
+        if getattr(self, "relaxed", False):
+            return
         producers = set(self.participants.producers_of(art_id))
         if producers and agent_id not in producers:
             raise ProtocolError(f"{agent_id} 不产出 {art_id}")

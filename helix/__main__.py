@@ -197,9 +197,9 @@ def run_live(brief: str, max_beats: int = 16, answers: dict | None = None) -> in
     return 0 if state["status"] == "accepted" else 1
 
 
-def run_eval(suite: str, runs: int = 1, max_beats: int = 12, only: list[str] | None = None) -> int:
+def run_eval(suite: str, runs: int = 1, max_beats: int = 12, only: list[str] | None = None, relaxed: bool = False) -> int:
     """跑一个评测集，按用例和轮次记录结果。"""
-    rows = evaluator.evaluate(suite, runs=runs, max_beats=max_beats, only=only)
+    rows = evaluator.evaluate(suite, runs=runs, max_beats=max_beats, only=only, relaxed=relaxed)
     if not rows:
         print(f"{suite} 里没有委托")
         return 2
@@ -219,7 +219,7 @@ def run_eval(suite: str, runs: int = 1, max_beats: int = 12, only: list[str] | N
     report = folder / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
     report.write_text(
         json.dumps(
-            {"suite": suite, "runs": runs, "max_beats": max_beats, "summary": stats, "rows": rows},
+            {"suite": suite, "runs": runs, "max_beats": max_beats, "relaxed": relaxed, "summary": stats, "rows": rows},
             ensure_ascii=False,
             indent=2,
         ),
@@ -230,6 +230,39 @@ def run_eval(suite: str, runs: int = 1, max_beats: int = 12, only: list[str] | N
         return 2
     clean = stats["accepted"] == stats["total"] and stats["checks_ok"] == stats["checked"]
     return 0 if clean else 1
+
+
+def run_dispute(
+    scenario: str = "dispute",
+    choice: str = "按测试口径修复",
+    label: str = "以验收测试为准",
+    rationale: str = "测试是委托方接受的验收标准。",
+) -> int:
+    """跑到冲突出现，人工裁决一次，再把任务送回负责人直到验收。"""
+    from helix import arbiter
+
+    engine = Engine.start(scenario, workdir=ROOT / "workspace" / f"dispute-{scenario}", clean=True)
+    opened = None
+    while engine.status not in ("accepted", "failed") and engine.beat_no < engine.scenario.max_beats:
+        engine.beat()
+        opened = next(iter(arbiter.open_items(engine)), None)
+        if opened:
+            break
+    if not opened:
+        state = engine.public_state()
+        print(f"没有出现冲突：{state['status']}  阶段={state['stage']}")
+        return 1
+    print(f"冲突 {opened['id']}：{opened['summary']}")
+    print(f"当事角色：{'、'.join(opened['parties'])}  负责人：{opened.get('owner')}")
+    arbiter.resolve(engine, opened["id"], choice, label, rationale)
+    print(f"裁决：{choice}（{label}）")
+    while engine.status not in ("accepted", "failed") and engine.beat_no < engine.scenario.max_beats:
+        engine.beat()
+    state = engine.public_state()
+    decisions = "；".join(f"{item['id']}={item['label']}" for item in state["decisions"])
+    print(f"\n{state['status']}  阶段={state['stage']}  拍数={engine.beat_no}")
+    print(f"裁决记录：{decisions or '-'}")
+    return 0 if state["status"] == "accepted" else 1
 
 
 def serve(port: int) -> None:
@@ -269,8 +302,14 @@ def main() -> None:
     eval_parser.add_argument("--runs", type=int, default=1)
     eval_parser.add_argument("--max-beats", type=int, default=12, dest="max_beats")
     eval_parser.add_argument("--only", action="append", default=[], help="只跑指定用例名")
+    eval_parser.add_argument("--relaxed", action="store_true", help="关闭工件归属与重复动作约束")
     serve_parser = sub.add_parser("serve", help="打开调度台")
     serve_parser.add_argument("--port", type=int, default=8765)
+    dispute_parser = sub.add_parser("dispute", help="跑一场冲突并人工裁决")
+    dispute_parser.add_argument("--scenario", default="dispute")
+    dispute_parser.add_argument("--choice", default="按测试口径修复")
+    dispute_parser.add_argument("--label", default="以验收测试为准")
+    dispute_parser.add_argument("--rationale", default="测试是委托方接受的验收标准。")
     sub.add_parser("doctor", help="检查模型连通性")
     sub.add_parser("runs", help="列出已落盘的运行")
     args = parser.parse_args()
@@ -286,9 +325,11 @@ def main() -> None:
             raise SystemExit(2)
         raise SystemExit(run_live(args.brief, args.max_beats, answers))
     if args.command == "eval":
-        raise SystemExit(run_eval(args.suite, args.runs, args.max_beats, args.only))
+        raise SystemExit(run_eval(args.suite, args.runs, args.max_beats, args.only, args.relaxed))
     if args.command == "runs":
         raise SystemExit(list_runs())
+    if args.command == "dispute":
+        raise SystemExit(run_dispute(args.scenario, args.choice, args.label, args.rationale))
     if args.command == "doctor":
         raise SystemExit(doctor())
     serve(args.port)

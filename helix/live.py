@@ -223,6 +223,8 @@ def _parse(raw: str) -> dict:
 
 def _repeat_guard(engine, agent, tool: str, args: dict) -> str:
     """同一个工具、同一组参数连做三次就退回，逼模型换一种推进方式。"""
+    if engine.relaxed:
+        return ""
     key = tool + ":" + json.dumps(args, sort_keys=True, ensure_ascii=False)
     scratch = engine.scratch.setdefault(agent.id, {})
     if scratch.get("repeat_key") == key:
@@ -237,6 +239,8 @@ def _repeat_guard(engine, agent, tool: str, args: dict) -> str:
 
 def _next_step(engine, agent) -> str:
     """门禁未过时给出下一步；只对能评审的角色说，避免替模型做决定。"""
+    if engine.relaxed:
+        return ""
     store = engine.store.items
     if "prd" not in store and agent.id in engine.participants.producers_of("prd"):
         return "裁决齐了就发布 prd（body 带 requirements 与 open_questions），不要反复答复同一批裁决"
@@ -269,7 +273,7 @@ def _validate(engine, agent, choice: dict) -> str:
             return "新委托没有预录口径，要问人就发 clarify"
         if tool in {"code.write", "code.delegate", "test.run"} and not engine.gate_ok:
             return "门禁还没通过"
-        if tool == "knowledge.search":
+        if tool == "knowledge.search" and not engine.relaxed:
             used = int((engine.scratch.get(agent.id) or {}).get("search_count") or 0)
             if used >= 2:
                 return "检索次数已经用完，先发布方案或 ADR"
@@ -296,7 +300,7 @@ def _validate(engine, agent, choice: dict) -> str:
         if choice.get("kind") == "clarify_reply":
             ids = (choice.get("payload") or {}).get("decision_ids") or []
             done = set(getattr(engine, "answered_decisions", set()) or set())
-            if ids and all(qid in done for qid in ids):
+            if not engine.relaxed and ids and all(qid in done for qid in ids):
                 return "这些裁决已经答复过，先去发布 prd 或推进"
     return ""
 

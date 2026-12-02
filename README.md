@@ -28,10 +28,11 @@ py -3 -m helix run                  # 港记，录制步骤
 py -3 -m helix run --scenario tab   # 分账
 py -3 -m helix run --scenario streak
 py -3 -m helix graph --scenario harbor
+py -3 -m helix dispute              # 冲突 + 人工裁决
 py -3 -m helix serve                # 调度台 http://127.0.0.1:8765
 ```
 
-当前测试：**91 passed**。
+当前测试：**93 passed**。
 
 接真实模型（Windows PowerShell）：
 
@@ -149,6 +150,31 @@ py -3 -m helix graph --scenario harbor
 
 没装 LangGraph 时只有这个子命令不可用，`run`、`serve` 和测试不受影响。
 
+## 冲突与仲裁演示
+
+`scenarios/dispute` 是奇偶判定：测试断言 `is_even(3)` 为 False，初稿却把所有数都判成偶数。同一组失败一出现，相关角色停手，冲突写进卷宗；人工裁决后任务回到负责人，修复稿通过验收。
+
+```bash
+py -3 -m helix dispute
+```
+
+```text
+冲突 X-001：同一组失败已经出现 1 次：test_odd
+当事角色：verifier、implementer  负责人：implementer
+裁决：按测试口径修复（以验收测试为准）
+
+accepted  阶段=accept  拍数=6
+裁决记录：A-X-001=以验收测试为准
+```
+
+裁决可以通过参数改写：
+
+```bash
+py -3 -m helix dispute --choice "按测试口径修复" --label "以验收测试为准" --rationale "测试是委托方接受的验收标准。"
+```
+
+这是录制场景，冲突和修复稿都是固定的，用来证明仲裁链路能跑通，不代表模型会自己判断该不该升级。`tests/test_dispute.py` 覆盖了“开仲裁 → 裁决 → 回到负责人 → 验收”的全过程。
+
 ## 真模型路径的硬规则
 
 - 工件只能由声明了这项产出的角色发布；越权发布会被拒绝并回传到下一拍。
@@ -165,7 +191,10 @@ py -3 -m helix graph --scenario harbor
 py -3 -m helix eval --suite evals/basic --runs 3 --max-beats 16
 py -3 -m helix eval --suite evals/basic --only 02-add --runs 3
 py -3 -m helix eval --suite evals/repair --runs 3 --max-beats 16
+py -3 -m helix eval --suite evals/basic --runs 2 --max-beats 16 --relaxed
 ```
+
+`--relaxed` 关闭工件归属、重复动作退回、检索上限和答复去重，用来做对照；门禁和工具名单仍然保留。
 
 每条用例重复 `--runs` 次，记录状态、拍数、耗时，以及请示（问）、复核（修）、工件读取（读）的次数。`accepted` 算通过；遇到请示记 `blocked`；没配模型记 `no_model`。明细写到 `workspace/evals/<时间>.json`。
 
@@ -179,6 +208,17 @@ py -3 -m helix eval --suite evals/repair --runs 3 --max-beats 16
 | `evals/long` | 2/3 | 多需求长委托，读取不超预算 |
 
 样本只有 3 轮，不能当成通用成功率。失败轮次和原因保留在 `workspace/evals/` 的报告里。
+
+### 对照：受约束 vs 放开
+
+同一批 `basic` + `repair`，各 2 轮，只差 `--relaxed`：
+
+| 配置 | 通过 | 平均拍数 | 重复发布 |
+|---|---|---|---|
+| 受约束 | 2/8 | 11.3 | 1 |
+| 放开 | 5/8 | 7.7 | 9 |
+
+初步对照**不支持**“约束提升成功率”：这组样本里放开反而完成得更多、更快，但重复发布从 1 次升到 9 次。约束的价值更像是减少越权和乱发，而不是保证做完。样本只有 8 轮，不能下因果结论；换模型或换任务后需要重跑。
 
 用例旁边可以放同名 `.json`：
 

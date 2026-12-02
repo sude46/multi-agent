@@ -104,7 +104,9 @@ def _write_tests(box, step: dict) -> None:
 
 
 def _delegate(box, env: dict) -> None:
-    if env.get("kind") == "critique":
+    payload = env.get("payload") or {}
+    arbitrated = bool(payload.get("arbitrated"))
+    if env.get("kind") == "critique" or arbitrated:
         done = box.scratch.get("repairs", 0)
         if done >= 1:
             box.fail("修复一轮后仍然失败")
@@ -116,9 +118,11 @@ def _delegate(box, env: dict) -> None:
         return
     failures = []
     excerpt = ""
-    if env.get("kind") == "critique":
-        failures = list(env["payload"].get("failures") or [])
-        excerpt = env["payload"].get("excerpt") or ""
+    if env.get("kind") == "critique" or arbitrated:
+        failures = list(payload.get("failures") or [])
+        excerpt = payload.get("excerpt") or ""
+        if arbitrated and not failures:
+            failures = [str(payload.get("label") or "仲裁裁决")]
     task = {
         "instruction": "在当前工作目录实现方案。只提交 src/ 下的文件。不要自己宣布验收。",
         "spec": spec["data"],

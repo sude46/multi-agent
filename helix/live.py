@@ -21,9 +21,13 @@ spec: {"policies":{},"mappings":[{"req":"R1","component":"...","test":"test_..."
 adr: {"title":"...","decision_ids":[],"citation":"splitting","rejected":["放弃的做法"]}，citation 必须在 spec.knowledge_ids 里。
 验收前 tests 和 src 都要有文件；gate.evaluate 的 args 传 {}。
 源码和测试都用 Python：源码写 src/*.py，测试写 tests/test_*.py。
-test.run 的 args 必须是 {"path":"tests/test_xxx.py"}；测试写完后下一拍就 test.run，tests 已存在就不要重写。
+test.run 的 args 必须是 {"path":"tests/test_xxx.py"}；测试写完后下一拍就 test.run。
+tests 已存在时默认不重写；test.run 失败后先用 code.read 核对实现、再用 artifact.read 对照 spec：
+失败用例的期望值和委托不符就是测试写错了，可以重写这份测试（路径不变），并在 because 里写明改了哪条期望；
+只有实现确实不符合委托时，才把复核发给开发。
 移交要带 payload.artifact，请示要带 payload.question_ids，答复要带 payload.decision_ids，复核要带 payload.summary 和非空的 payload.failures。
 工具只能从本角色允许的名单里选。新委托没有预录口径，不要调用 stakeholder.ask；要问人就发 clarify。
+委托已经写明的约束按字面实现；异常类型、错误文案这类实现细节不是不可逆口径，不要标 blocked，也不要为此发 clarify；未写明的非法输入按最保守方式抛 ValueError 或 TypeError。
 选 code.delegate 只是把任务交给编码代理，你不要自己写源码，也不要宣布验收。
 不可逆口径没有裁决之前，不要在方案或代码里假设。请示发出后，等人在页面上答复。
 decisions 里的 label 就是已经答复的口径。这些问题编号和裁决编号都不要再发 clarify。
@@ -34,9 +38,11 @@ decisions 里的 label 就是已经答复的口径。这些问题编号和裁决
 → 有阻塞就先 clarify，等人答复 → publish spec（policies、mappings）与 adr（title、decision_ids、citation、rejected）
 → gate.evaluate → 写 tests 再 test.run → 写 src → 再 test.run。
 artifact.publish 的 args 是 {id, kind, title, body}，body 缺字段会让门禁过不了。
+artifact.patch 的 args 是 {"id":"spec 或 adr","fields":{要改的字段}}；门禁报 ADR 没有引用知识时，用 artifact.patch 给 spec 补 knowledge_ids、给 adr 补 citation，两边保持一致，然后重新 gate.evaluate。
 每拍先看 progress 和 your_last：工件已在卷宗里就不要重复发布，上一拍做过的事不要重复；
 需要工件内容就先 artifact.read，读到的内容会在下一拍的 last_read 里。
-缺什么补什么：prd → spec/adr → gate.evaluate → 写 tests → 写 src → test.run。"""
+缺什么补什么：prd → spec/adr → gate.evaluate → 写 tests → 写 src → test.run。
+收到同一组失败的复核两次以上、且核对后确认实现已经符合委托时，不要重复同一修复；发 critique 给 verifier，指出测试期望可能写错了。"""
 
 
 def live_tick(engine, agent, memory: dict, inbox: list[dict]) -> dict:
@@ -106,6 +112,11 @@ def live_tick(engine, agent, memory: dict, inbox: list[dict]) -> dict:
         _execute(box, choice)
     except ProtocolError as exc:
         return _refuse(engine, agent.id, str(exc))
+    failed = [entry for entry in box.trace if not entry.get("ok")]
+    if failed:
+        last = failed[-1]
+        error = (last.get("summary") or {}).get("error") or "没有成功"
+        box.scratch["last_refusal"] = f"{last.get('tool')} 没有成功：{error}"
     decision = {
         "action": choice["action"] if choice["action"] != "tool" else tool_name,
         "because": choice.get("because") or choice["action"],
@@ -144,7 +155,11 @@ def _user_prompt(engine, agent, memory: dict, inbox: list[dict]) -> str:
         "role": agent.id,
         "voice": agent.voice,
         "goal": agent.body.split("\n", 1)[0],
-        "tools": list(agent.tool_names),
+        "tools": [
+            name
+            for name in agent.tool_names
+            if name not in set((engine.scratch.get(agent.id) or {}).get("blocked_tools") or [])
+        ],
         "mission": engine.scenario.mission,
         "brief": engine.scenario.brief,
         "inbox": letters,
@@ -238,20 +253,85 @@ def _repeat_guard(engine, agent, tool: str, args: dict) -> str:
 
 
 def _next_step(engine, agent) -> str:
-    """门禁未过时给出下一步；只对能评审的角色说，避免替模型做决定。"""
+    """给出当前最缺的一步；只对能推进的角色说，不替模型做决定。"""
     if engine.relaxed:
         return ""
     store = engine.store.items
     if "prd" not in store and agent.id in engine.participants.producers_of("prd"):
         return "裁决齐了就发布 prd（body 带 requirements 与 open_questions），不要反复答复同一批裁决"
-    if "gate.evaluate" not in (agent.tools or []) or engine.gate_ok:
+    if "prd" in store and "spec" not in store and agent.id in engine.participants.producers_of("spec"):
+        return "prd 已齐，发布 spec（policies、mappings），不要重复发布 prd"
+    if "spec" in store and "adr" not in store and agent.id in engine.participants.producers_of("adr"):
+        return "spec 已发布，还缺 adr：发布 adr（title、decision_ids、citation、rejected），不要重复发布 spec"
+    if "gate.evaluate" in (agent.tool_names or []) and not engine.gate_ok:
+        if "spec" not in store or "adr" not in store:
+            return ""
+        errors = ((engine.scratch.get(agent.id) or {}).get("last_gate") or {}).get("errors") or []
+        if errors:
+            if (engine.scratch.get(agent.id) or {}).get("patched_since_gate"):
+                return "已修订，调用 gate.evaluate 重新评审"
+            return "门禁未过：" + "；".join(str(item) for item in errors) + "。用 artifact.patch 修订后再评审，不要只读"
+        return "spec 与 adr 已齐，调用 gate.evaluate"
+    if not engine.gate_ok:
         return ""
-    if "spec" not in store or "adr" not in store:
+    return _build_step(engine, agent)
+
+
+def _build_step(engine, agent) -> str:
+    """门禁通过后，按角色能写在哪、能跑什么，指出还缺 tests 还是 src。"""
+    src = _folder_has(engine.workdir / "src", "*.py")
+    tests = _folder_has(engine.workdir / "tests", "test_*.py")
+    verification = engine.store.items.get("verification")
+    passed = bool(verification and (verification.get("body") or {}).get("passed"))
+    tools = set(agent.tool_names or [])
+    prefixes = dict(getattr(agent, "prefixes", {}) or {})
+    can_test = "test.run" in tools
+    can_write_tests = prefixes.get("code.write") == "tests/"
+    can_write_src = prefixes.get("code.write") == "src/"
+    if not tests:
+        if can_write_tests or can_test:
+            return "门禁已通过，先写 tests/test_*.py；下一拍再 test.run"
+        return "等待测试方写 tests；你只能写 src/"
+    if not src:
+        if can_write_src:
+            return "门禁已通过，把实现写进 src/"
+        return "等待实现方写 src/"
+    if verification and not passed:
+        if can_test:
+            return "test.run 已经失败：先 code.read 核对实现、对照 spec；测试期望写错就重写 tests/test_*.py，实现不符就把复核发给开发"
+        if can_write_tests:
+            return "测试可能写错了：核对委托后重写 tests/test_*.py，下一拍再 test.run"
+        if can_write_src:
+            return "收到失败复核先修 src/；确认实现符合委托就发 critique 给 verifier，请对方核对测试期望"
         return ""
-    errors = ((engine.scratch.get(agent.id) or {}).get("last_gate") or {}).get("errors") or []
-    if errors:
-        return "门禁未过：" + "；".join(str(item) for item in errors) + "。用 artifact.patch 修订后再评审，不要只读"
-    return "spec 与 adr 已齐，调用 gate.evaluate"
+    if can_test and not passed:
+        return "tests 与 src 已齐，调用 test.run"
+    return ""
+
+
+def _folder_has(folder, pattern: str) -> bool:
+    return folder.is_dir() and any(path.is_file() for path in folder.rglob(pattern))
+
+
+def _with_next(engine, agent, reason: str) -> str:
+    """退回一个动作时顺带给出下一步，避免模型在同一处反复撞墙。"""
+    nxt = _next_step(engine, agent)
+    if nxt and nxt not in reason:
+        return reason + "；下一步：" + nxt
+    return reason
+
+
+def _refuse_tool(engine, agent, tool: str, reason: str) -> str:
+    """检索和读取被退回三次就本场停用，逼模型换一条路；写工件和门禁不封。"""
+    scratch = engine.scratch.setdefault(agent.id, {})
+    counts = scratch.setdefault("refusal_counts", {})
+    counts[tool] = int(counts.get(tool) or 0) + 1
+    if tool in {"knowledge.search", "artifact.read"} and counts[tool] >= 3:
+        blocked = scratch.setdefault("blocked_tools", [])
+        if tool not in blocked:
+            blocked.append(tool)
+        reason += f"；本场已停用 {tool}，不要再选它"
+    return _with_next(engine, agent, reason)
 
 
 def _validate(engine, agent, choice: dict) -> str:
@@ -262,6 +342,9 @@ def _validate(engine, agent, choice: dict) -> str:
         tool = choice.get("tool")
         if tool not in agent.tool_names:
             return f"这个角色不能使用 {tool}"
+        blocked = (engine.scratch.get(agent.id) or {}).get("blocked_tools") or []
+        if tool in blocked:
+            return _with_next(engine, agent, f"{tool} 本场已停用，改用允许的工具推进")
         if not isinstance(choice.get("args"), dict):
             return "工具参数必须是对象"
         catalog = {item["name"]: item for item in engine.harness.catalog}
@@ -276,11 +359,21 @@ def _validate(engine, agent, choice: dict) -> str:
         if tool == "knowledge.search" and not engine.relaxed:
             used = int((engine.scratch.get(agent.id) or {}).get("search_count") or 0)
             if used >= 2:
-                return "检索次数已经用完，先发布方案或 ADR"
+                reason = "检索次数已经用完，先发布方案或 ADR"
+                if "spec" in engine.store.items and "adr" in engine.store.items and "gate.evaluate" in (agent.tool_names or []):
+                    reason = "检索次数已经用完；spec 与 adr 已齐，直接调用 gate.evaluate"
+                return _refuse_tool(engine, agent, tool, reason)
             engine.scratch.setdefault(agent.id, {})["search_count"] = used + 1
+        if tool == "artifact.publish" and not engine.relaxed:
+            art_id = str((choice.get("args") or {}).get("id") or "")
+            scratch = engine.scratch.setdefault(agent.id, {})
+            counts = scratch.setdefault("publish_counts", {})
+            counts[art_id] = int(counts.get(art_id) or 0) + 1
+            if counts[art_id] > 3:
+                return _refuse_tool(engine, agent, tool, f"{art_id} 已经发布过三次，改用 artifact.patch 修订或推进下一步")
         problem = _repeat_guard(engine, agent, tool, choice.get("args") or {})
         if problem:
-            return problem
+            return _refuse_tool(engine, agent, tool, problem)
     if action == "emit":
         if choice.get("to") not in engine.harness.agents:
             return "收信人不是这场里的角色"
@@ -334,7 +427,9 @@ def _call_tool(box, name: str, args: dict) -> None:
     elif name == "artifact.publish":
         box.publish(args["id"], args["kind"], args["title"], args["body"])
     elif name == "artifact.patch":
-        box.patch(args["id"], args["fields"])
+        result = box.patch(args["id"], args["fields"])
+        if result.get("ok"):
+            box.scratch["patched_since_gate"] = True
     elif name == "artifact.list":
         box.run.store.index()
     elif name == "decision.record":
@@ -351,6 +446,7 @@ def _call_tool(box, name: str, args: dict) -> None:
         box.read_code(args["path"])
     elif name == "gate.evaluate":
         result = box.gate()
+        box.scratch["patched_since_gate"] = False
         box.scratch["last_gate"] = result.get("data") or {}
         if result.get("data", {}).get("ok"):
             box.run.gate_ok = True

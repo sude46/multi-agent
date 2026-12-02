@@ -2,6 +2,7 @@
   "allow": [
     {"name": "artifact.read"},
     {"name": "artifact.publish"},
+    {"name": "code.read", "path_prefix": "src/"},
     {"name": "code.write", "path_prefix": "tests/"},
     {"name": "test.run", "path_prefix": "tests/"},
     {"name": "knowledge.search"}

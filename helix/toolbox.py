@@ -187,6 +187,10 @@ class Box:
         target = self.run.workdir / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
+        # 文件变了，旧的重复动作计数就作废；下一拍重跑测试不算原地打转。
+        scratch = self.run.scratch.setdefault(self.agent_id, {})
+        scratch["repeat_key"] = ""
+        scratch["repeat_count"] = 0
         self._note("code.write", True, {"path": path, "marks": marks(content), "marker": marker})
         return {"ok": True, "error": "", "data": {"path": path}}
 

@@ -2,13 +2,15 @@
 
 > 严格多 Agent 的研发运行时：角色、上场顺序、工具权限和工件能力都由 `agents/` 下的声明决定；角色之间只走 A2A/1 信封，移交按 `consumes` 路由，冲突按场景配置进仲裁。
 
-`Python 3.13` · `FastAPI` · `pytest 114 passed` · 调度台无前端构建
+`Python 3.13` · `FastAPI` · `pytest 123 passed` · 调度台无前端构建
 
 - **声明式角色**：加一个参与者只需要 `agents/<id>/` 下的 AGENT.md、tools.json 和技能。
 - **两种推进**：录制场景离线可复现；新委托走真模型，每拍自己选动作。
 - **可续跑**：每场 `workspace/<run>/run.db` 保存完整状态，`helix resume <run_id>` 从库里恢复。
 - **有登录**：账号密码 + HS256 JWT，调度台和 `/api/*` 默认要登录。
 - **有队列**：单 worker 串行推进，每场一把锁；可以提交后立即返回，前端轮询状态。
+- **有沙箱**：代码写入限制在运行目录，测试和编码代理走受控子进程，带超时、环境清洗和输出上限。
+- **有监控**：模型调用有限重试，`/metrics` 输出令牌、耗时、成本和重试，`/healthz` 给存活状态。
 - **有治理和评测**：门禁、验收、仲裁、预算、外部断言都在同一条内核上跑。
 
 ---
@@ -46,7 +48,8 @@ flowchart TB
 
     subgraph Out["外部与落盘"]
         LLM["OpenAI 兼容模型"]
-        COD["外部编码代理"]
+        COD["外部编码代理<br/>受控子进程"]
+        SANDBOX["sandbox.py<br/>cwd / env / timeout / output"]
         SNAP["workspace/run-id/<br/>run.json + run.db"]
     end
 
@@ -61,6 +64,8 @@ flowchart TB
     ENG --> ART
     ENG --> GATE
     ENG --> ARB
+    ENG --> SANDBOX
+    SANDBOX --> COD
 
     BUS --> AN
     BUS --> AR
@@ -123,7 +128,7 @@ sequenceDiagram
 ### 目录
 
 ```text
-helix/            内核：engine, scheduler, policies, bus, protocol, gate, artifacts, persistence, auth, arbiter
+helix/            内核：engine, scheduler, policies, bus, protocol, gate, artifacts, persistence, auth, sandbox, worker, metrics, logs, arbiter
 agents/           角色声明：AGENT.md + tools.json + skills/ + knowledge/
 scenarios/        录制场景：harbor, tab, streak, dispute
 evals/            固定委托 + 外部断言
@@ -138,7 +143,7 @@ workspace/        运行快照与评测明细（gitignore）
 
 ```bash
 py -3 -m pip install -r requirements.txt
-py -3 -m pytest                     # 114 passed
+py -3 -m pytest                     # 123 passed
 
 py -3 -m helix run                  # 港记，录制步骤
 py -3 -m helix run --scenario tab   # 分账
@@ -319,12 +324,36 @@ curl -H "Authorization: Bearer <token>" http://127.0.0.1:8765/api/meta
 
 ---
 
+## 工具沙箱
+
+代码写入、测试和外部编码代理都经过 `helix/sandbox.py`：
+
+- `code.write/read` 和 `code.delegate` 的路径必须在运行目录内；绝对路径、`..` 和 symlink 逃逸都会被拒绝。
+- 子进程不经过 shell，stdin 关闭；测试 60 秒、编码代理 120 秒超时后 kill。超时只 kill 直接子进程，不保证清掉它再派生的进程。
+- 环境变量只保留 `PATH`、`TEMP`、`PYTHONPATH` 等白名单；模型密钥和 JWT 密钥不会进入子进程。
+- `stdout/stderr` 截断到 64 KiB，避免输出刷爆内存。
+
+它不是容器隔离：同机恶意代码仍可能逃逸，容器级限制留给部署层。
+
+---
+
+## 重试、成本与监控
+
+- 模型重试：`HELIX_MODEL_RETRIES` 默认 2（最多 3 次尝试），`HELIX_MODEL_TIMEOUT` 默认 60 秒；只重试 408/409/425/429/5xx 和网络错误，400/401/403 直接失败。
+- `/metrics`：Prometheus 文本，包含调用数、错误、重试、prompt/completion/total 令牌、累计耗时和估算成本。
+- `/healthz`：模型是否配置、队列 active/queued、内存里载入的运行数。
+- 成本：`HELIX_MODEL_PRICE_INPUT` / `HELIX_MODEL_PRICE_OUTPUT` 是每 100 万 token 的美元单价；不配置就按 0 计。
+- 日志：`helix serve` 输出一行一个 JSON；`HELIX_LOG_LEVEL` 控制级别。
+- `/metrics` 和 `/healthz` 不鉴权，也不包含密钥或委托正文；指标是进程内计数，重启清零。
+
+---
+
 ## 边界
 
 - 单进程单 worker：有账号密码 + JWT、内存队列和每 run 锁；没有多租户配额、分布式 worker 和跨进程锁。
 - `run.db` 保存拍收尾的完整状态，进程崩溃后从上一拍恢复；LangGraph 的 `MemorySaver` 仍只在进程内有效。
-- 工具没有沙箱：`code.write` 只做路径前缀检查；外部编码代理是带工作目录和 120 秒超时的 `subprocess`，没有环境变量清洗和输出上限，也不是容器隔离。
-- 没有 Docker、CI、监控和成本统计。
+- 有受控子进程沙箱：cwd 限制、超时、环境白名单、输出上限；但不是容器隔离。
+- 没有 Docker 和 CI；指标是进程内计数，没有告警、持久化和多实例聚合。
 - 不是通用 SWE Agent：真模型只在四类小样本委托上验证过，失败轮次仍存在。
 
 ---

@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import time
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 
 from helix.arbiter import resolve as resolve_dispute
 from helix.engine import STAGES, Engine
 from helix.harness import load_harness
 from helix.model_client import MISSING, OpenAIClient, model_status
 from helix.live import answer_live
-from helix import auth, persistence
+from helix import auth, logs, metrics, persistence
 from helix.protocol import KIND_LABELS
 from helix.scenario import ROOT, load_scenario
 from helix.skillbook import REGISTRY
@@ -101,6 +102,39 @@ def _meta() -> dict:
         },
         "model": model_status(),
     }
+
+
+@app.middleware("http")
+async def log_requests(request, call_next):
+    started = time.monotonic()
+    try:
+        response = await call_next(request)
+    except Exception:
+        logs.event("http.error", method=request.method, path=request.url.path, ms=round((time.monotonic() - started) * 1000, 1))
+        raise
+    logs.event(
+        "http.request",
+        method=request.method,
+        path=request.url.path,
+        status=response.status_code,
+        ms=round((time.monotonic() - started) * 1000, 1),
+    )
+    return response
+
+
+@app.get("/healthz")
+def healthz() -> dict:
+    return {
+        "ok": True,
+        "model": model_status()["configured"],
+        "queue": run_queue.stats(),
+        "runs": len(RUNS),
+    }
+
+
+@app.get("/metrics")
+def metrics_view() -> PlainTextResponse:
+    return PlainTextResponse(metrics.prometheus(), media_type="text/plain; version=0.0.4")
 
 
 @app.get("/api/meta", dependencies=[Depends(current_user)])

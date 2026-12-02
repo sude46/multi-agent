@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import random
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+from helix import logs, metrics
 
 ENV_BASE = "HELIX_MODEL_BASE_URL"
 ENV_KEY = "HELIX_MODEL_API_KEY"
@@ -30,7 +34,9 @@ def _read_dotenv(path: Path = DOTENV) -> dict[str, str]:
 
 
 class ModelError(Exception):
-    pass
+    def __init__(self, message: str, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.retryable = retryable
 
 
 class ModelNotConfigured(ModelError):
@@ -73,6 +79,8 @@ class OpenAIClient:
 
     def __init__(self, config: ModelConfig) -> None:
         self.config = config
+        self.retries = max(0, min(5, int(os.environ.get("HELIX_MODEL_RETRIES") or 2)))
+        self.timeout = max(1, int(os.environ.get("HELIX_MODEL_TIMEOUT") or 60))
 
     @classmethod
     def from_env(cls, environ: dict | None = None) -> "OpenAIClient | None":
@@ -81,7 +89,7 @@ class OpenAIClient:
             return None
         return cls(config)
 
-    def complete(self, system: str, user: str) -> str:
+    def _post(self, system: str, user: str) -> dict:
         url = self.config.base_url + "/chat/completions"
         body = json.dumps(
             {
@@ -104,16 +112,52 @@ class OpenAIClient:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                payload = json.loads(response.read().decode("utf-8"))
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                return json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            raise ModelError(f"模型接口返回 {exc.code}") from exc
+            retryable = exc.code in (408, 409, 425, 429) or exc.code >= 500
+            raise ModelError(f"模型接口返回 {exc.code}", retryable=retryable) from exc
         except urllib.error.URLError as exc:
-            raise ModelError(f"模型接口连不上：{exc.reason}") from exc
-        try:
-            return payload["choices"][0]["message"]["content"]
-        except (KeyError, IndexError, TypeError) as exc:
-            raise ModelError("模型接口没有返回内容") from exc
+            raise ModelError(f"模型接口连不上：{exc.reason}", retryable=True) from exc
+        except TimeoutError as exc:
+            raise ModelError("模型接口超时", retryable=True) from exc
+        except json.JSONDecodeError as exc:
+            raise ModelError("模型接口返回的不是 JSON", retryable=True) from exc
+
+    def complete(self, system: str, user: str) -> str:
+        attempts = self.retries + 1
+        last: ModelError | None = None
+        for attempt in range(attempts):
+            started = time.monotonic()
+            try:
+                payload = self._post(system, user)
+                try:
+                    content = payload["choices"][0]["message"]["content"]
+                except (KeyError, IndexError, TypeError) as exc:
+                    raise ModelError("模型接口没有返回内容", retryable=True) from exc
+                if not isinstance(content, str):
+                    raise ModelError("模型返回内容不是字符串", retryable=True)
+                elapsed = time.monotonic() - started
+                usage = payload.get("usage") or {}
+                metrics.record_model_call(usage, elapsed)
+                logs.event(
+                    "model.call",
+                    model=self.config.model,
+                    attempt=attempt + 1,
+                    seconds=round(elapsed, 3),
+                    tokens=usage.get("total_tokens", 0),
+                )
+                return content
+            except ModelError as exc:
+                metrics.record_model_error()
+                last = exc
+                if not exc.retryable or attempt >= attempts - 1:
+                    logs.event("model.error", model=self.config.model, attempt=attempt + 1, error=str(exc))
+                    raise
+                metrics.record_model_retry()
+                logs.event("model.retry", model=self.config.model, attempt=attempt + 1, error=str(exc))
+                time.sleep(min(8.0, 0.5 * (2**attempt)) + random.uniform(0, 0.1))
+        raise last or ModelError("模型调用失败")
 
 
 class ScriptedModel:

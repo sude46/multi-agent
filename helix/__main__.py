@@ -304,10 +304,12 @@ def run_dispute(
 def serve(port: int) -> None:
     import uvicorn
 
+    from helix import logs
     from helix.scenario import ROOT
     from helix.server import RUNS
     from helix.worker import queue as run_queue
 
+    logs.configure()
     for engine in run_queue.recover(ROOT / "workspace"):
         RUNS[engine.id] = engine
     uvicorn.run("helix.server:app", host="127.0.0.1", port=port, reload=False)

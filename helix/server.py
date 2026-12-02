@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 from fastapi import Body, Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 
@@ -14,6 +16,7 @@ from helix import auth, persistence
 from helix.protocol import KIND_LABELS
 from helix.scenario import ROOT, load_scenario
 from helix.skillbook import REGISTRY
+from helix.worker import queue as run_queue
 
 WEB = ROOT / "web"
 app = FastAPI(title="弦枢 Helix")
@@ -42,6 +45,17 @@ def current_user(authorization: str | None = Header(default=None)) -> dict:
     if user is None:
         raise HTTPException(status_code=401, detail="登录已过期，请重新登录")
     return user
+
+
+@contextmanager
+def _exclusive(run_id: str):
+    lock = run_queue.lock_for(run_id)
+    if not lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="这场正在后台推进")
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 @app.post("/api/auth/register")
@@ -109,12 +123,23 @@ def create_run(body: dict | None = Body(default=None)) -> dict:
     else:
         engine = Engine.start(body.get("scenario") or "harbor")
     RUNS[engine.id] = engine
-    return {**engine.public_state(), "stepped": False}
+    queued = bool(body.get("background"))
+    if queued:
+        queued = run_queue.submit(engine)
+    return {**engine.public_state(), "stepped": False, "queued": queued}
 
 
 @app.get("/api/runs", dependencies=[Depends(current_user)])
 def list_runs() -> dict:
     return {"runs": persistence.list_summaries(ROOT / "workspace")}
+
+
+@app.post("/api/runs/{run_id}/enqueue", dependencies=[Depends(current_user)])
+def enqueue_run(run_id: str) -> dict:
+    engine = _engine(run_id)
+    if not run_queue.submit(engine):
+        raise HTTPException(status_code=409, detail="这场已经在队列里、正在推进或已结束")
+    return engine.public_state()
 
 
 @app.get("/api/runs/{run_id}", dependencies=[Depends(current_user)])
@@ -124,53 +149,60 @@ def get_run(run_id: str) -> dict:
 
 @app.post("/api/runs/{run_id}/step", dependencies=[Depends(current_user)])
 def step_run(run_id: str) -> dict:
-    return _engine(run_id).step()
+    with _exclusive(run_id):
+        engine = _engine(run_id)
+        if engine.status == "queued":
+            raise HTTPException(status_code=409, detail="这场在队列里，等后台推进")
+        return engine.step()
 
 
 @app.post("/api/runs/{run_id}/reply", dependencies=[Depends(current_user)])
 def reply_run(run_id: str, body: dict = Body()) -> dict:
-    engine = _engine(run_id)
-    try:
-        answer_live(
-            engine,
-            str(body.get("question_id") or ""),
-            str(body.get("choice") or ""),
-            str(body.get("label") or ""),
-            str(body.get("rationale") or ""),
-        )
-    except (KeyError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    engine.save()
-    return engine.public_state()
+    with _exclusive(run_id):
+        engine = _engine(run_id)
+        try:
+            answer_live(
+                engine,
+                str(body.get("question_id") or ""),
+                str(body.get("choice") or ""),
+                str(body.get("label") or ""),
+                str(body.get("rationale") or ""),
+            )
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        engine.save()
+        return engine.public_state()
 
 
 @app.post("/api/runs/{run_id}/pause", dependencies=[Depends(current_user)])
 def pause_run(run_id: str, body: dict = Body()) -> dict:
-    engine = _engine(run_id)
-    agent_id = str(body.get("agent_id") or "")
-    try:
-        engine.pause(agent_id, bool(body.get("paused", True)))
-    except KeyError as exc:
-        raise HTTPException(status_code=400, detail=f"没有这个参与者：{agent_id}") from exc
-    engine.save()
-    return engine.public_state()
+    with _exclusive(run_id):
+        engine = _engine(run_id)
+        agent_id = str(body.get("agent_id") or "")
+        try:
+            engine.pause(agent_id, bool(body.get("paused", True)))
+        except KeyError as exc:
+            raise HTTPException(status_code=400, detail=f"没有这个参与者：{agent_id}") from exc
+        engine.save()
+        return engine.public_state()
 
 
 @app.post("/api/runs/{run_id}/arbitrate", dependencies=[Depends(current_user)])
 def arbitrate_run(run_id: str, body: dict = Body()) -> dict:
-    engine = _engine(run_id)
-    try:
-        resolve_dispute(
-            engine,
-            str(body.get("dispute_id") or ""),
-            str(body.get("choice") or ""),
-            str(body.get("label") or ""),
-            str(body.get("rationale") or ""),
-        )
-    except (KeyError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    engine.save()
-    return engine.public_state()
+    with _exclusive(run_id):
+        engine = _engine(run_id)
+        try:
+            resolve_dispute(
+                engine,
+                str(body.get("dispute_id") or ""),
+                str(body.get("choice") or ""),
+                str(body.get("label") or ""),
+                str(body.get("rationale") or ""),
+            )
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        engine.save()
+        return engine.public_state()
 
 
 @app.get("/")

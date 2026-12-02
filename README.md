@@ -2,12 +2,13 @@
 
 > 严格多 Agent 的研发运行时：角色、上场顺序、工具权限和工件能力都由 `agents/` 下的声明决定；角色之间只走 A2A/1 信封，移交按 `consumes` 路由，冲突按场景配置进仲裁。
 
-`Python 3.13` · `FastAPI` · `pytest 111 passed` · 调度台无前端构建
+`Python 3.13` · `FastAPI` · `pytest 114 passed` · 调度台无前端构建
 
 - **声明式角色**：加一个参与者只需要 `agents/<id>/` 下的 AGENT.md、tools.json 和技能。
 - **两种推进**：录制场景离线可复现；新委托走真模型，每拍自己选动作。
 - **可续跑**：每场 `workspace/<run>/run.db` 保存完整状态，`helix resume <run_id>` 从库里恢复。
 - **有登录**：账号密码 + HS256 JWT，调度台和 `/api/*` 默认要登录。
+- **有队列**：单 worker 串行推进，每场一把锁；可以提交后立即返回，前端轮询状态。
 - **有治理和评测**：门禁、验收、仲裁、预算、外部断言都在同一条内核上跑。
 
 ---
@@ -22,6 +23,7 @@ flowchart TB
         CLI["CLI<br/>run · live · eval · graph · dispute"]
         API["FastAPI<br/>JWT 鉴权<br/>serve :8765"]
         WEB["调度台<br/>登录 + 原生 JS"]
+        QUEUE["RunQueue<br/>单 worker + 每 run 锁"]
     end
 
     subgraph Kernel["Helix 内核（单进程）"]
@@ -50,6 +52,8 @@ flowchart TB
 
     CLI --> ENG
     API --> ENG
+    API --> QUEUE
+    QUEUE --> ENG
     WEB --> API
     ENG --> SCH
     ENG --> POL
@@ -134,7 +138,7 @@ workspace/        运行快照与评测明细（gitignore）
 
 ```bash
 py -3 -m pip install -r requirements.txt
-py -3 -m pytest                     # 111 passed
+py -3 -m pytest                     # 114 passed
 
 py -3 -m helix run                  # 港记，录制步骤
 py -3 -m helix run --scenario tab   # 分账
@@ -273,7 +277,7 @@ py -3 -m helix serve   # http://127.0.0.1:8765
 py -3 -m helix runs
 ```
 
-页面是 `web/index.html`、`web/app.js`、`web/styles.css`，原生 JS，没有构建步骤。每个参战角色一条泳道，同一拍的动作带同一个节拍号；可以逐步，也可以一次跑完；遇到请示在页面上等人答复。
+页面是 `web/index.html`、`web/app.js`、`web/styles.css`，原生 JS，没有构建步骤。每个参战角色一条泳道，同一拍的动作带同一个节拍号；可以逐步，也可以“后台跑完”：提交进队列后页面轮询状态，不占住请求。
 
 每场运行在 `workspace/<run>/` 下写两份状态：
 
@@ -281,6 +285,13 @@ py -3 -m helix runs
 - `run.json`：人看的审计快照，开场写 `ready`，之后每拍覆盖。
 
 `GET /api/runs` 会列出 `workspace/*/run.db` 里的历史运行；服务端重启后，第一次访问某场运行会自动从库载入。
+
+后台推进有两种入口：
+
+- `POST /api/runs` 带 `{"background": true}`，创建后立即入队并返回 `status=queued`。
+- `POST /api/runs/{run_id}/enqueue`，把已有运行排进队列。
+
+队列是单进程、单 worker：一次只推进一场，同一场用 `threading.Lock` 防止 worker 和手动 `step/reply` 同时改状态。`helix serve` 启动时会把 `queued` / `running` 的残留运行重新排队。
 
 ---
 
@@ -310,7 +321,7 @@ curl -H "Authorization: Bearer <token>" http://127.0.0.1:8765/api/meta
 
 ## 边界
 
-- 单进程：有账号密码 + JWT；没有多租户配额、并发控制和任务队列，SQLite 只负责单机续跑。
+- 单进程单 worker：有账号密码 + JWT、内存队列和每 run 锁；没有多租户配额、分布式 worker 和跨进程锁。
 - `run.db` 保存拍收尾的完整状态，进程崩溃后从上一拍恢复；LangGraph 的 `MemorySaver` 仍只在进程内有效。
 - 工具没有沙箱：`code.write` 只做路径前缀检查；外部编码代理是带工作目录和 120 秒超时的 `subprocess`，没有环境变量清洗和输出上限，也不是容器隔离。
 - 没有 Docker、CI、监控和成本统计。

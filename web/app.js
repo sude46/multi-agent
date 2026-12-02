@@ -48,13 +48,13 @@ async function boot() {
 }
 
 function renderActions() {
-  const running = state && state.status === "running";
+  const active = state && (state.status === "queued" || state.status === "running");
   const ended = state && (state.status === "accepted" || state.status === "failed");
   const buttons = [];
   if (!state) buttons.push(`<button class="primary" id="start">开始运行</button>`);
   else {
-    buttons.push(`<button id="step" ${busy || ended ? "disabled" : ""}>逐步</button>`);
-    buttons.push(`<button id="play" ${busy || ended ? "disabled" : ""}>${playing ? "停止" : "一次跑完"}</button>`);
+    buttons.push(`<button id="step" ${busy || ended || active ? "disabled" : ""}>逐步</button>`);
+    buttons.push(`<button id="play" ${busy || ended || active ? "disabled" : ""}>${active ? "后台推进中" : "后台跑完"}</button>`);
     buttons.push(`<button id="reset">重新开始</button>`);
   }
   $("actions").innerHTML = buttons.join("");
@@ -139,17 +139,34 @@ async function stepOnce() {
 }
 
 async function togglePlay() {
-  if (playing) { playing = false; renderActions(); return; }
+  if (!state || busy || playing) return;
+  if (state.status === "accepted" || state.status === "failed") return;
+  if ((state.pending || []).length) return;
   playing = true;
   renderActions();
-  while (playing) {
-    if ((state.pending || []).length) break;
-    const next = await stepOnce();
-    if (!next || !next.stepped) break;
-    await new Promise((resolve) => setTimeout(resolve, 240));
+  const response = await api(`/api/runs/${state.id}/enqueue`, { method: "POST" });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    playing = false;
+    $("runmeta").textContent = payload.detail || "排不进队列";
+    renderActions();
+    return;
   }
-  playing = false;
+  state = await response.json();
   render();
+  await pollRun();
+  playing = false;
+  renderActions();
+}
+
+async function pollRun() {
+  while (state && (state.status === "queued" || state.status === "running")) {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    const response = await api(`/api/runs/${state.id}`);
+    if (!response.ok) break;
+    state = await response.json();
+    render();
+  }
 }
 
 function renderPending() {

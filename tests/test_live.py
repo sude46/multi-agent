@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -47,12 +48,13 @@ def test_new_brief_without_model_fails_and_harbor_post_still_starts(monkeypatch,
     assert ENV_BASE in engine.reason and ENV_KEY in engine.reason and ENV_NAME in engine.reason
 
     RUNS.clear()
+    owner = {"username": f"test-live-{uuid.uuid4().hex[:8]}"}
     try:
         with pytest.raises(HTTPException) as refused:
-            create_run({"brief": BRIEF})
+            create_run({"brief": BRIEF}, owner)
         assert refused.value.status_code == 400
         assert ENV_KEY in refused.value.detail
-        started = create_run({})
+        started = create_run({}, owner)
     finally:
         RUNS.clear()
     assert started["scenario"]["id"] == "harbor"

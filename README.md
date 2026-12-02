@@ -2,7 +2,7 @@
 
 > 严格多 Agent 的研发运行时：角色、上场顺序、工具权限和工件能力都由 `agents/` 下的声明决定；角色之间只走 A2A/1 信封，移交按 `consumes` 路由，冲突按场景配置进仲裁。
 
-`Python 3.13` · `FastAPI` · `pytest 123 passed` · 调度台无前端构建
+`Python 3.13` · `FastAPI` · `pytest 127 passed` · 调度台无前端构建
 
 - **声明式角色**：加一个参与者只需要 `agents/<id>/` 下的 AGENT.md、tools.json 和技能。
 - **两种推进**：录制场景离线可复现；新委托走真模型，每拍自己选动作。
@@ -12,6 +12,7 @@
 - **有沙箱**：代码写入限制在运行目录，测试和编码代理走受控子进程，带超时、环境清洗和输出上限。
 - **有监控**：模型调用有限重试，`/metrics` 输出令牌、耗时、成本和重试，`/healthz` 给存活状态。
 - **可部署**：Dockerfile、Compose（Caddy TLS + Prometheus）和 GitHub Actions，镜像构建产物进 CI artifact。
+- **有租户边界**：每场运行带 owner，API 只返回本账号的运行；有每账号运行数/并发配额和用户/IP 限流。
 - **有治理和评测**：门禁、验收、仲裁、预算、外部断言都在同一条内核上跑。
 
 ---
@@ -145,7 +146,7 @@ workspace/        运行快照与评测明细（gitignore）
 
 ```bash
 py -3 -m pip install -r requirements.txt
-py -3 -m pytest                     # 123 passed
+py -3 -m pytest                     # 127 passed
 
 py -3 -m helix run                  # 港记，录制步骤
 py -3 -m helix run --scenario tab   # 分账
@@ -322,7 +323,9 @@ curl -H "Authorization: Bearer <token>" http://127.0.0.1:8765/api/meta
 - 令牌：HS256 JWT，默认 24 小时；密钥优先读 `HELIX_JWT_SECRET`，没配就生成 `workspace/.jwt_secret`。
 - 账号库：`workspace/helix.db`，可用 `HELIX_AUTH_DB` 改路径。
 - 注册是开放的：还没有邀请码、角色和关闭注册的开关；也没有刷新令牌和撤销列表。
-- 账号只做登录，不做运行隔离：所有登录用户看到同一批 `run.db`，也没有多租户配额。
+- 账号隔离运行：每场运行带 owner，`/api/runs` 只返回本账号的运行；跨账号访问返回 404。
+- 配额：`HELIX_MAX_RUNS_PER_USER` 默认 50，`HELIX_MAX_ACTIVE_PER_USER` 默认 2。
+- 限流：`HELIX_RATE_LIMIT` 默认每用户 120 次/分钟，`HELIX_AUTH_RATE_LIMIT` 默认每 IP 20 次/分钟；超限返回 429 和 `Retry-After`。
 
 ---
 
@@ -378,7 +381,7 @@ CI 在 [.github/workflows/ci.yml](.github/workflows/ci.yml)：安装依赖、跑
 - `run.db` 保存拍收尾的完整状态，进程崩溃后从上一拍恢复；LangGraph 的 `MemorySaver` 仍只在进程内有效。
 - 有受控子进程沙箱：cwd 限制、超时、环境白名单、输出上限；但不是容器隔离。
 - 有 Docker/Compose/CI；指标是进程内计数，Prometheus 负责持久化，但没有告警、多实例聚合和自动伸缩。
-- 还没有多租户运行隔离、配额和 API 限流；所有登录用户看到同一批运行。
+- 有多账号运行隔离、配额和限流；注册仍开放，没有角色/邀请码，配额是单进程计数。
 - 不是通用 SWE Agent：真模型只在四类小样本委托上验证过，失败轮次仍存在。
 
 ---

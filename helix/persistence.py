@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS runs (
     mode TEXT NOT NULL,
     brief TEXT NOT NULL,
     workdir TEXT NOT NULL,
+    owner TEXT NOT NULL DEFAULT 'local',
     status TEXT NOT NULL,
     stage TEXT NOT NULL,
     reason TEXT NOT NULL,
@@ -54,7 +55,7 @@ CREATE TABLE IF NOT EXISTS decisions (
     body TEXT NOT NULL,
     PRIMARY KEY (run_id, decision_id)
 );
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 """
 
 
@@ -72,6 +73,10 @@ def connect(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(path, timeout=10)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(runs)").fetchall()}
+    if "owner" not in columns:
+        conn.execute("ALTER TABLE runs ADD COLUMN owner TEXT NOT NULL DEFAULT 'local'")
+        conn.commit()
     return conn
 
 
@@ -86,14 +91,15 @@ def save_run(engine, state: dict) -> Path:
             conn.execute(
                 """
                 INSERT INTO runs (
-                    id, scenario, mode, brief, workdir, status, stage, reason,
+                    id, scenario, mode, brief, workdir, owner, status, stage, reason,
                     beat, state, snapshot, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     scenario = excluded.scenario,
                     mode = excluded.mode,
                     brief = excluded.brief,
                     workdir = excluded.workdir,
+                    owner = excluded.owner,
                     status = excluded.status,
                     stage = excluded.stage,
                     reason = excluded.reason,
@@ -108,6 +114,7 @@ def save_run(engine, state: dict) -> Path:
                     str(scenario.get("mode") or ""),
                     str(scenario.get("brief") or ""),
                     str(engine.workdir),
+                    str(getattr(engine, "owner", "local")),
                     str(engine.status),
                     str(engine.stage),
                     str(engine.reason),
@@ -167,7 +174,7 @@ def load_snapshot(path: Path, run_id: str | None = None) -> dict | None:
 def summary(path: Path) -> dict | None:
     with closing(connect(path)) as conn:
         row = conn.execute(
-            "SELECT id, scenario, mode, brief, workdir, status, stage, reason, beat, created_at, updated_at "
+            "SELECT id, scenario, mode, brief, workdir, owner, status, stage, reason, beat, created_at, updated_at "
             "FROM runs ORDER BY updated_at DESC LIMIT 1"
         ).fetchone()
         if row is None:
@@ -178,6 +185,7 @@ def summary(path: Path) -> dict | None:
             "mode": row["mode"],
             "brief": row["brief"],
             "workdir": row["workdir"],
+            "owner": row["owner"],
             "status": row["status"],
             "stage": row["stage"],
             "reason": row["reason"],
@@ -208,14 +216,14 @@ def find_run(run_id: str, workspace: Path) -> Path | None:
     return None
 
 
-def list_summaries(workspace: Path) -> list[dict]:
+def list_summaries(workspace: Path, owner: str | None = None) -> list[dict]:
     rows = []
     for path in sorted(Path(workspace).glob(f"*/{DB_NAME}")):
         try:
             item = summary(path)
         except sqlite3.Error:
             continue
-        if item:
+        if item and (owner is None or item.get("owner") == owner):
             rows.append(item)
     rows.sort(key=lambda item: item.get("updated_at") or "", reverse=True)
     return rows

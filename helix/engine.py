@@ -54,6 +54,7 @@ class Engine:
         self.harness = harness
         self.workdir = workdir
         self.id = run_id
+        self.owner = "local"
         self.root = ROOT
         self.store = ArtifactStore()
         self.seq = 0
@@ -90,7 +91,7 @@ class Engine:
         self._beat: dict | None = None
 
     @classmethod
-    def start(cls, scenario: str = "harbor", workdir: Path | None = None, root: Path | None = None, clean: bool = False, coder=None) -> "Engine":
+    def start(cls, scenario: str = "harbor", workdir: Path | None = None, root: Path | None = None, clean: bool = False, coder=None, owner: str = "local") -> "Engine":
         root = root or ROOT
         scenario_obj = load_scenario(scenario, root)
         harness = load_harness(REGISTRY, root, scenario_obj.agents)
@@ -103,6 +104,7 @@ class Engine:
         if coder is None and scenario_obj.mode == "menu":
             coder = ScriptedCoder(scenario_obj.recorded)
         engine = cls(scenario_obj, harness, folder, run_id if workdir is None else folder.name, coder)
+        engine.owner = owner
         engine.root = root
         engine.save()
         return engine
@@ -117,6 +119,7 @@ class Engine:
         coder=_UNSET,
         faults: dict | None = None,
         relaxed: bool = False,
+        owner: str = "local",
     ) -> "Engine":
         text = brief.strip()
         if not text:
@@ -133,6 +136,7 @@ class Engine:
         if model is None:
             model = OpenAIClient.from_env()
         engine = cls(scenario_obj, harness, folder, run_id if workdir is None else folder.name, coder)
+        engine.owner = owner
         engine.root = root
         engine.model = model
         engine.faults = dict(faults or {})
@@ -420,6 +424,7 @@ class Engine:
         return {
             "v": 1,
             "id": self.id,
+            "owner": self.owner,
             "root": str(self.root),
             "scenario": {
                 "id": self.scenario.id,
@@ -502,6 +507,7 @@ class Engine:
             else:
                 coder = None
         engine = cls(scenario, harness, workdir, str(snapshot["id"]), coder)
+        engine.owner = str(snapshot.get("owner") or "local")
         engine.root = root
         engine.store = ArtifactStore.from_records(snapshot.get("artifacts") or [])
         engine.bus.boxes = {

@@ -5,3 +5,4 @@ workspace/
 .venv/
 .pytest_tmp/
 .env
+.trae/

@@ -60,3 +60,21 @@ def test_write_code_refuses_escape(tmp_path):
     assert result["ok"] is False
     assert "跳出" in result["error"]
     assert not (tmp_path.parent / "escape.py").exists()
+
+
+def test_docker_command_is_locked_down(tmp_path):
+    args = sandbox.docker_command(
+        [sys.executable, "-m", "pytest", "tests"],
+        cwd=tmp_path,
+        env={"PYTHONPATH": str(tmp_path / "src"), "HELIX_MODEL_API_KEY": "secret"},
+        image="python:3.13-slim",
+        name="probe",
+    )
+    assert args[0] == "run"
+    assert "--network" in args and "none" in args
+    assert "--cap-drop" in args and "ALL" in args
+    assert "--security-opt" in args and "no-new-privileges" in args
+    assert f"{tmp_path}:/work" in args
+    assert "PYTHONPATH=/work/src" in args
+    assert not any("HELIX_MODEL_API_KEY" in item for item in args)
+    assert args[-4:] == ["python", "-m", "pytest", "tests"]

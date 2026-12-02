@@ -2,7 +2,7 @@
 
 > 严格多 Agent 的研发运行时：角色、上场顺序、工具权限和工件能力都由 `agents/` 下的声明决定；角色之间只走 A2A/1 信封，移交按 `consumes` 路由，冲突按场景配置进仲裁。
 
-`Python 3.13` · `FastAPI` · `pytest 127 passed` · 调度台无前端构建
+`Python 3.13` · `FastAPI` · `pytest 128 passed` · 调度台无前端构建
 
 - **声明式角色**：加一个参与者只需要 `agents/<id>/` 下的 AGENT.md、tools.json 和技能。
 - **两种推进**：录制场景离线可复现；新委托走真模型，每拍自己选动作。
@@ -146,7 +146,7 @@ workspace/        运行快照与评测明细（gitignore）
 
 ```bash
 py -3 -m pip install -r requirements.txt
-py -3 -m pytest                     # 127 passed
+py -3 -m pytest                     # 128 passed
 
 py -3 -m helix run                  # 港记，录制步骤
 py -3 -m helix run --scenario tab   # 分账
@@ -340,6 +340,24 @@ curl -H "Authorization: Bearer <token>" http://127.0.0.1:8765/api/meta
 
 它不是容器隔离：同机恶意代码仍可能逃逸，容器级限制留给部署层。
 
+### 可选 Docker 沙箱
+
+默认是进程沙箱。要在执行测试和编码代理时加一层容器隔离：
+
+```powershell
+docker build -f Dockerfile.sandbox -t helix-sandbox:latest .
+$env:HELIX_SANDBOX_ENGINE = "docker"
+$env:HELIX_SANDBOX_IMAGE = "helix-sandbox:latest"
+py -3 -m helix run
+```
+
+- 每个命令一个临时容器：`--network none`、`--cap-drop ALL`、`--security-opt no-new-privileges`、512 MB 内存、1 CPU、128 进程、64 MB `/tmp`。
+- 运行目录挂到容器 `/work`，超时会 `docker kill` 再清理。
+- 镜像里必须有 `python`、`pytest`；如果外部编码代理需要别的命令，换自己的 `HELIX_SANDBOX_IMAGE`。
+- 这需要本机 Docker CLI。Compose 里的 app 镜像没有 Docker CLI；不要把 Docker socket 挂给 app 当作多租户隔离。
+- 容器默认以 root 运行，Linux 上可能在挂载目录生成 root-owned 文件；生产要补 `--user` 或独立 runner。
+- 外部断言（`helix eval`）仍在宿主清理过环境的进程里执行，不经过 Docker。
+
 ---
 
 ## 重试、成本与监控
@@ -379,7 +397,7 @@ CI 在 [.github/workflows/ci.yml](.github/workflows/ci.yml)：安装依赖、跑
 
 - 单进程单 worker：有账号密码 + JWT、内存队列和每 run 锁；没有多租户配额、分布式 worker 和跨进程锁。
 - `run.db` 保存拍收尾的完整状态，进程崩溃后从上一拍恢复；LangGraph 的 `MemorySaver` 仍只在进程内有效。
-- 有受控子进程沙箱：cwd 限制、超时、环境白名单、输出上限；但不是容器隔离。
+- 有受控子进程沙箱：cwd 限制、超时、环境白名单、输出上限；可选 Docker 沙箱，但需要 Docker socket/CLI，仍不是面向不可信多租户的安全边界。
 - 有 Docker/Compose/CI；指标是进程内计数，Prometheus 负责持久化，但没有告警、多实例聚合和自动伸缩。
 - 有多账号运行隔离、配额和限流；注册仍开放，没有角色/邀请码，配额是单进程计数。
 - 不是通用 SWE Agent：真模型只在四类小样本委托上验证过，失败轮次仍存在。

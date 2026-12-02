@@ -117,6 +117,7 @@ def check(workdir: Path, spec: dict, timeout: int = 30) -> dict:
             root=workdir,
             timeout=timeout,
             env=env,
+            engine="process",
         )
     except (sandbox.SandboxError, OSError) as exc:
         return {"passed": False, "checked": 0, "failures": [], "reason": f"断言进程起不来：{exc}"}
